@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Behaviour tests of RAM-GF, run on the DSP code in the simulator (simrun.py),
+"""Behaviour tests of RAM-GR, run on the DSP code in the simulator (simrun.py),
 checked against plain expectations: a trig freezes the recent input (it keeps
 sounding at its pitch after the input changes), PTCH +12 doubles it, the next
 trig freezes fresh audio, a retrig repeat keeps the frozen audio, LIVE follows
@@ -16,8 +16,8 @@ import simrun as sr
 HERE = Path(__file__).resolve().parent
 MDS = HERE / "sim_uncert.mds"
 P = dict(PTCH=1, MODE=2, DEC=3, DENS=4, SEEK=5, SCAN=6, GRAN=7, SPRY=8)
-KIND = dict(PTCH="raw14", MODE="raw14", DEC="raw14", DENS="raw14", SEEK="q23", SCAN="raw14", GRAN="sq23",
-            SPRY="q23")
+KIND = dict(PTCH="raw14", MODE="raw14", DEC="raw14", DENS="raw14", SEEK="q23", SCAN="raw14", GRAN="raw14",
+            SPRY="raw14")
 BASE = dict(PTCH=64, MODE=0, DEC=127, DENS=64, SEEK=0, SCAN=64, GRAN=64, SPRY=0)
 BPM = 300
 T = 140                                 # the 16K ring is clear from block 64; 2204 frames by 133
@@ -128,7 +128,24 @@ def t_hold():
     check("HOLD stops recording: a trig freezes audio from before it", abs(peak_freq(s) - 1000) <= 25, f"{peak_freq(s)} Hz")
 
 
-TESTS = {"hold": t_hold, "freeze": t_freeze, "live": t_live, "dense": t_dense}
+def t_tier():
+    # SMP-GR's laws: full-rate grains at low DENS, half-rate (22 kHz) grains above overlap 1,
+    # both at the frozen pitch and a similar level (1 / sqrt(overlap)); full spray stays in range
+    inp = tones(600, [(0, 700), (T, 0)])
+    lo = run("lo", dict(DENS=20, GRAN=64), inp, 600, {T: dict(trig=0)})
+    hi = run("hi", dict(DENS=120, GRAN=64), inp, 600, {T: dict(trig=0)})
+    sp = run("spray", dict(DENS=127, GRAN=127, SPRY=127), inp, 600, {T: dict(trig=0)})
+    a, b, c = seg(lo, 250, 590), seg(hi, 250, 590), seg(sp, 250, 590)
+    check("full-rate grains (DENS 20) keep the pitch", abs(peak_freq(a) - 700) <= 25 and rms(a) > 0.03,
+          f"{peak_freq(a)} Hz, level {rms(a):.3f}")
+    check("half-rate grains (DENS 120) keep the pitch", abs(peak_freq(b) - 700) <= 25 and rms(b) > 0.03,
+          f"{peak_freq(b)} Hz, level {rms(b):.3f}")
+    check("the levels are close", 0.5 < rms(b) / max(1e-9, rms(a)) < 2.5, f"{rms(a):.3f} vs {rms(b):.3f}")
+    check("GRAN 127, DENS 127, SPRY 127: sound in range", rms(c) > 0.03 and max(map(abs, sp)) < 1.0,
+          f"level {rms(c):.3f}, peak {max(map(abs, sp)):.3f}")
+
+
+TESTS = {"tier": t_tier, "hold": t_hold, "freeze": t_freeze, "live": t_live, "dense": t_dense}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or TESTS:

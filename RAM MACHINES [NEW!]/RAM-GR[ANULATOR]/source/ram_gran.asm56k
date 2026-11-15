@@ -4,28 +4,34 @@
 ; hunting and clearing: ram_ring.inc, shared with RAM-ST). The ring is used as
 ; two halves: the recorder writes one; a TRIG freezes all of it (the
 ; window) and the recorder moves to the other half, so every trig freezes fresh
-; audio while the frozen window stays untouched. Up to 3 grains (triangle
+; audio while the frozen window stays untouched. Up to 3 grains (trapezoid
 ; windows, nearest-sample reads) play inside the window around a playhead
 ; that starts at SEEK and moves with SCAN (64 = still). SCAN 0 (LIVE) never
 ; freezes: grains read behind the recorder, a granular delay. MODE HOLD:
-; recording stops.
+; recording stops, and a trig freezes the whole slot (both halves).
 ; A retrig repeat (TRIGGER_INFO bit 16) restarts the sound on the same window.
+;
+;  SMP-GR's grain laws: trapezoid windows (fade over about a quarter), half-rate
+; grains (22 kHz, interpolated up) above overlap 1, cubic spray round the window.
 ;
 ; Parameters, Y:(r6+1..8):
 ;   1 PTCH  raw14 bipolar  (setting - 64) / 2 semitones: -32..+32
-;   2 MODE  boolean        0 REC (records all the time), 1 HOLD (recording stops, the buffer stays)
+;   2 MODE  boolean        0 REC (records all the time), 1 HOLD (recording stops; a trig
+;                          freezes the whole slot)
 ;   3 DEC   raw14          decay, 60 dB in 0.03..30 s; 127 = no decay
-;   4 DENS  raw14          grain overlap 0.5..3 (at most 3 grains)
+;   4 DENS  raw14          grain overlap 0.5..3, exponential (at most 3 grains); level 1/sqrt
 ;   5 SEEK  unipolar Q23   playhead start in the window (LIVE: distance behind the recorder)
-;   6 SCAN  raw14 bipolar  playhead speed through the window, -2..+2, 64 = still;
+;   6 SCAN  raw14 bipolar  playhead speed through the window, +-2x squared, 64 = still;
 ;                          0 = LIVE: no freeze, grains read behind the recorder
-;   7 GRAN  squared Q23    grain length 128 + 64 * floor(78 * s) samples (3..116 ms)
-;   8 SPRY  unipolar Q23   random position (up to half the window) and reverse chance (up to 1/2)
+;   7 GRAN  raw14          grain length 128..32768 samples, exponential (at most what the
+;                          frozen window holds, or half the reach in LIVE)
+;   8 SPRY  raw14          random start (SPRY/127)^3 of the window round the playhead;
+;                          reverse chance 0 up to 64, then up to 1/2
 ;
-; Y state: 9 slot  10 ring base  11 ring mask  12 words cleared  13 CAP (unused)
+; Y state: 9 slot  10 ring base  11 ring mask  12 words cleared  13 last half-rate sample
 ; 14 writing half  15 write offset in it  16 its FILL  17 frozen half's base
 ; 18 window's first frame  19 window length  20 playing  21 envelope  22 gain
-; 23 random seed  24 scan offset (1/128 frames)  25 spawn countdown  26 LIVE
+; 23 random seed  24 scan offset (1/32 frames)  25 spawn countdown  26 LIVE
 ; 27..36 scratch. Grains at 37, 46, 55: 9 words each.
 
 P_PTCH  equ 1
@@ -41,6 +47,7 @@ S_RB    equ 10
 S_RM    equ 11
 S_CLR   equ 12
 S_CAP   equ 13
+S_HL    equ 13                  ; (S_CAP is only set at a new ring, before RING_RESET)
 S_HW    equ 14
 S_WH    equ 15
 S_FILL  equ 16
@@ -56,10 +63,11 @@ S_CNT   equ 25
 S_LIVE  equ 26
 T_HB    equ 27
 T_HM    equ 28
+T_KD    equ 28                  ; (after the capture: KD[DENS] of the last spawn)
 T_RI    equ 29
 T_RF    equ 30
-T_LEN   equ 31
-T_M     equ 32
+T_NB    equ 31
+T_FS    equ 32
 T_J     equ 33
 T_F     equ 34
 T_OCT   equ 35
@@ -72,15 +80,15 @@ G_PI    equ 1                   ; position, 24.24 half-ring frames
 G_PF    equ 2
 G_RI    equ 3                   ; rate, 24.24 (negative = reverse)
 G_RF    equ 4
-G_ENV   equ 5                   ; triangle level
+G_ENV   equ 5                   ; window level
 G_ES    equ 6                   ; its step per sample
-G_HB    equ 7                   ; blocks until the triangle turns
-G_RB    equ 8                   ; base of the half it reads
+G_FT    equ 7                   ; fade shift f | NB << 8
+G_RB    equ 8                   ; base it reads | 1 whole ring | 2 half rate
 
 MIN_WIN equ 256                 ; shortest window in frames
 ENV_OFF equ $000040             ; envelope level treated as silent (about -100 dB)
 SEED0   equ $2a5b3d             ; random seed of track 0
-RING_MAX equ $40000             ; ring sizes for ram_ring.inc
+RING_MAX equ $20000             ; ring sizes for ram_ring.inc
 RING_MIN equ $4000
 CHUNK   equ 256
 MARGIN  equ 2048                ; frames of a half kept clear of the recorder
@@ -100,9 +108,8 @@ RING_READY:
         sub     x0,a
         move    a1,y:(r6+T_HCAP)
         move    y:(r6+S_RB),a
-        move    y:(r6+S_HW),b
-        tst     b
-        beq     R_HB
+        move    y:(r6+S_HW),b   ; (bit 0: the writing half; bit 1: new audio since the last freeze)
+        brclr   #0,b1,R_HB
         add     x1,a
 R_HB:
         move    a1,y:(r6+T_HB)
@@ -135,6 +142,9 @@ CAP_END:
         move    y:(r6+T_HM),x1
         and     x1,a
         move    a1,y:(r6+S_WH)
+        move    y:(r6+S_HW),a   ; new audio since the last freeze
+        or      #>2,a
+        move    a1,y:(r6+S_HW)
         move    y:(r6+T_HCAP),x1
         move    #>32,x0
         move    y:(r6+S_FILL),a
@@ -206,27 +216,57 @@ ACC_X:
         asl     #20,a,a
         move    a1,y:(r6+T_F)   ; Q4.20 (T_F is free again)
 
-        ; ---- grain length 64 m samples, m = 2 + floor(78 * GRAN); J = frames it reads ----
-        move    y:(r6+P_GRAN),y0
-        move    #>78,x0
-        mpy     x0,y0,a
-        add     #2,a
-        move    a1,y:(r6+T_M)
-        asl     #6,a,a
-        move    a1,y:(r6+T_LEN)
+        ; ---- grain length NB blocks and fade shift (SMP-GR's tables); J = frames it
+        ; reads. A grain reads at most the frozen window (half the reach in LIVE):
+        ; halved until it does ----
+        move    y:(r6+P_GRAN),a
+        move    #>TB_NB,x0
+        bsr     KLOOK
+        move    y0,y:(r6+T_NB)
+        movem   p:(r0),y0       ; FSH: the next table
+        move    y0,y:(r6+T_FS)
+        move    y:(r6+T_NB),a
+        asl     #5,a,a          ; samples
         move    a1,x0
         move    y:(r6+T_F),y0
         mpy     x0,y0,a         ; A1 = length * rate / 8
         asl     #3,a,a
+        move    y:(r6+T_HCAP),b
+        asr     b
+        move    y:(r6+S_LIVE),x0
+        brset   #0,x0,R_GLEN_LIM
+        move    y:(r6+S_L),b
+R_GLEN_LIM:
+        move    b1,x0           ; the limit
+        move    y:(r6+T_NB),b
+        move    y:(r6+T_FS),r1
+        move    #>8,y0
+R_GLEN:                         ; NB, J and the fade halve together (NB >= 4)
+        cmp     x0,a
+        ble     R_GLEN_OK
+        cmp     y0,b
+        blt     R_GLEN_OK
+        asr     a
+        asr     b
+        move    (r1)-
+        bra     R_GLEN
+R_GLEN_OK:
         move    a1,y:(r6+T_J)
+        move    b1,y:(r6+T_NB)
+        move    r1,b            ; 2^f at least 2 blocks
+        move    #>1,y0
+        cmp     y0,b
+        tfr     y0,b    iflt
+        move    b1,y:(r6+T_FS)
 
-        ; ---- playhead scan: S128 += SCAN - 64 (1/128 frames per block), wrapped ----
+        ; ---- playhead scan: S32 += SCANV (1/32 frames per block, squared law), wrapped ----
+        move    y:(r6+P_SCAN),a
+        move    #>TB_SCANV,x0
+        bsr     KLOOK
         move    y:(r6+S_L),a
-        asl     #7,a,a
-        move    a1,x1           ; 128 L
-        move    y:(r6+P_SCAN),b
-        move    #>8192,x0
-        sub     x0,b
+        asl     #5,a,a
+        move    a1,x1           ; 32 L
+        move    y0,b
         move    y:(r6+S_S128),x0
         add     x0,b
         cmp     x1,b
@@ -239,7 +279,7 @@ R_SC_HI:
 R_SC_LO:
         move    b1,y:(r6+S_S128)
 
-        ; ---- spawn a grain every length / overlap samples, if one is free ----
+        ; ---- spawn a grain every NB * 32 / overlap samples, if one is free ----
         move    y:(r6+S_CNT),a
         move    #>32,x0
         sub     x0,a
@@ -267,22 +307,24 @@ R_FREE:
         bra     R_GRAINS
 R_SPAWN:
         bsr     SPAWN
-        move    y:(r6+P_DENS),a ; countdown += 2 * length * IVL[DENS]
-        asr     #7,a,a
-        move    #>TB_IVL,x0
-        add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        move    y:(r6+T_LEN),x0
+        move    y:(r6+T_KD),y0  ; countdown += NB * 32 / overlap, at least one block
+        move    y:(r6+T_NB),x0
         mpy     x0,y0,a
-        asl     a
+        asl     #6,a,a
+        move    #>32,x1
+        cmp     x1,a
+        tfr     x1,a    iflt
         move    y:(r6+S_CNT),x0
         add     x0,a
         move    a1,y:(r6+S_CNT)
 
 R_GRAINS:
-        ; ---- every sounding grain: 32 positions, then 32 reads into the output ----
+        ; ---- the grains: full-rate ones into temporary X (32 samples), then half-rate
+        ; ones at 22.05 kHz into Y:16..31 (16 samples), interpolated up and added ----
+        clr     a
+        move    a1,y:(r6+T_OCT) ; pass: 0 full rate, 2 half rate
+        move    a1,y:(r6+T_RI)  ; (T_RI is free after SPAWN: set if a half-rate grain sounds)
+R_PASS:
         move    r6,r3
         move    #G_BASE,n3
         nop
@@ -294,6 +336,14 @@ R_GLOOP:
         move    y:(r3+G_BL),b
         tst     b
         beq     R_GNEXT
+        move    y:(r3+G_RB),b   ; this pass's tier only
+        and     #>2,b
+        move    y:(r6+T_OCT),x0
+        cmp     x0,b
+        beq     R_GDO
+        move    b1,y:(r6+T_RI)
+        bra     R_GNEXT
+R_GDO:
         bsr     GRAIN
 R_GNEXT:
         lua     (r3)+n3,r3
@@ -301,6 +351,45 @@ R_GNEXT:
         sub     #1,a
         tst     a
         bne     R_GLOOP
+        move    y:(r6+T_OCT),a
+        tst     a
+        bne     R_UP
+        move    y:(r6+T_RI),a   ; no half-rate grain: no second pass (its last sample is 0)
+        tst     a
+        bne     HALF_Y
+        move    a1,y:(r6+S_HL)
+        bra     R_LEVEL
+HALF_Y:
+        move    #>$000010,r0    ; kind 4 / TEMP_Y + 16: the half-rate sum
+        clr     a
+        rep     #16
+        move    a,y:(r0)+
+        move    #>2,a
+        move    a1,y:(r6+T_OCT)
+        bra     R_PASS
+R_UP:
+        ; out[2i] += (h[i-1] + h[i]) / 2, out[2i+1] += h[i]
+HALF_Y2:
+        move    #>$000010,r0    ; kind 4 / TEMP_Y + 16
+ACC_X4:
+        move    #>$000000,r5    ; kind 3 / TEMP_X
+        move    y:(r6+S_HL),b
+        dor     #16,R_UP_END
+        move    y:(r0)+,y1
+        tfr     b,a
+        add     y1,a
+        asr     a
+        move    a,x0
+        move    x:(r5),a
+        add     x0,a
+        move    a,x:(r5)+
+        move    x:(r5),a
+        add     y1,a
+        move    a,x:(r5)+
+        tfr     y1,b
+R_UP_END:
+        move    b1,y:(r6+S_HL)
+R_LEVEL:
 
         ; ---- level: decay envelope, ramped over the block ----
         move    y:(r6+P_DEC),a
@@ -344,30 +433,63 @@ ACC_X3:
 R_GAIN_END:
         rts
 
-; One grain's block, R3 = its record. Uses every register but R3, R4, R6, R7.
+; Y0 = table entry X0 + raw14 setting A (>> 7, at most 127); R0 = the same entry in
+; the next table (the tables after PITCH and DECAY are 128 words each). Uses A, R0, N4.
+KLOOK:
+        asr     #7,a,a
+        move    #>127,y0
+        cmp     y0,a
+        tfr     y0,a    ifgt
+        add     x0,a
+        move    a1,n4
+        lua     (r4)+n4,r0
+        movem   p:(r0)+n0,y0
+        rts
+
+; One grain's block, R3 = its record: full rate (32 frames into temporary X) or
+; half rate (16 frames at twice the step into Y:16..31). G_RB bit 0: the whole
+; ring (HOLD freeze), bit 1: half rate. Uses every register but R3, R4, R6, R7.
 GRAIN:
-POSITIONS:
-        move    #>$000000,r0    ; kind 4 / TEMP_Y
-        move    y:(r6+T_HM),y1
-        move    y:(r3+G_RB),y0
-        move    y:(r3+G_RI),x1
-        move    y:(r3+G_RF),x0
+        move    y:(r6+S_RM),a   ; mask and base: the whole ring, or a half
+        move    y:(r3+G_RB),b
+        brset   #0,b1,GR_FULL
+        asr     a
+GR_FULL:
+        move    a1,y1
+        move    #>$fffffc,x0
+        and     x0,b
+        move    b1,y0
+        move    y:(r3+G_RI),a
+        move    y:(r3+G_RF),a0
+        move    #>32,b
+        move    y:(r3+G_RB),x0
+        brclr   #1,x0,GR_RATE
+        asl     a               ; half rate: twice the step, 16 frames
+        move    #>16,b
+GR_RATE:
+        move    a1,x1
+        move    a0,x0
+        move    b1,n1
         move    y:(r3+G_PI),a
         move    y:(r3+G_PF),a0
-        dor     #32,GP_END
+POSITIONS:
+        move    #>$000000,r0    ; kind 4 / TEMP_Y
+        dor     n1,GP_END
         tfr     a,b
         and     y1,b
         or      y0,b
         add     x,a     b1,y:(r0)+
-GP_END:
+GP_END:                         ; (16 steps of twice the rate: 32 samples on as well)
         move    a1,y:(r3+G_PI)
         move    a0,y:(r3+G_PF)
 READS:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
-ACC_X2:
-        move    #>$000000,r5    ; kind 3 / TEMP_X
         move    y:(r3+G_ENV),b
         move    y:(r3+G_ES),x1
+        move    y:(r3+G_RB),a
+        brset   #1,a1,GR_HALF
+ACC_X2:
+        move    #>$000000,r5    ; kind 3 / TEMP_X
         dor     #32,GR_END
         move    y:(r0)+,r2
         move    b1,y1
@@ -377,104 +499,158 @@ ACC_X2:
         add     x1,b
         move    a,x:(r5)+
 GR_END:
+        bra     GR_ENV
+GR_HALF:
+HALF_Y3:
+        move    #>$000010,r5    ; kind 4 / TEMP_Y + 16
+        move    x1,a            ; twice the envelope step per half-rate sample
+        asl     a
+        move    a1,x1
+        dor     #16,GR_H_END
+        move    y:(r0)+,r2
+        move    b1,y1
+        move    y:(r5),a
+        move    y:(r2),x0
+        mac     x0,y1,a
+        add     x1,b
+        move    a,y:(r5)+
+GR_H_END:
+GR_ENV:
         move    b1,y:(r3+G_ENV)
-        move    y:(r3+G_HB),a   ; the triangle turns half way
-        sub     #1,a
-        move    a1,y:(r3+G_HB)
-        bne     GR_TURNED
-        move    y:(r3+G_ES),a
-        neg     a
-        move    a1,y:(r3+G_ES)
-GR_TURNED:
+        ; ---- the envelope: rise over 2^f blocks, hold, fall over the last 2^f ----
         move    y:(r3+G_BL),a
         sub     #1,a
         move    a1,y:(r3+G_BL)
+        move    a1,y0           ; blocks left
+        move    y:(r3+G_FT),a   ; f | NB << 8
+        move    a1,b
+        and     #>$ff,a
+        move    a1,x0           ; f
+        move    #>1,a
+        lsl     x0,a            ; F = 2^f blocks
+        move    a1,x1
+        lsr     #8,b            ; NB
+        move    y0,a            ; played = NB - left
+        neg     a
+        add     b,a
+        cmp     x1,a
+        bne     GR_NOHOLD
+        clr     a               ; the rise is over: hold
+        move    a,y:(r3+G_ES)
+GR_NOHOLD:
+        move    y0,a            ; the last 2^f blocks: fall from the level reached
+        cmp     x1,a
+        bne     GR_ENV_END
+        move    #>5,a
+        add     x0,a
+        move    a1,x0
+        move    y:(r3+G_ENV),a
+        asr     x0,a,a
+        neg     a
+        move    a1,y:(r3+G_ES)
+GR_ENV_END:
         rts
 
-; Start the grain at R3.
+; Start the grain at R3 (SMP-GR's laws: spray (SPRY/127)^3 of the window round
+; the playhead, reverse above SPRY 64 up to 1/2, half rate above overlap 1).
 SPAWN:
-        move    y:(r6+T_M),a    ; 2m blocks, turning after m
-        move    a1,y:(r3+G_HB)
-        asl     a
+        move    y:(r6+T_NB),a   ; NB blocks, fade 2^f, level NORM[DENS]
         move    a1,y:(r3+G_BL)
+        lsl     #8,a
+        move    y:(r6+T_FS),x0
+        or      x0,a
+        move    a1,y:(r3+G_FT)
         clr     a
         move    a,y:(r3+G_ENV)
         move    a,y:(r3+G_PF)
-        move    y:(r6+P_DENS),a ; step = AMP[DENS] / (32 m)
-        asr     #7,a,a
-        move    #>TB_AMP,x0
+        move    y:(r6+P_DENS),a ; KD, NORM, TIER: consecutive tables
+        move    #>TB_KD,x0
+        bsr     KLOOK
+        move    y0,y:(r6+T_KD)
+        movem   p:(r0)+n0,y0
+        move    y:(r6+T_FS),a   ; rise step = NORM / (32 * 2^f)
+        move    #>5,x0
         add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),x0
-        move    y:(r6+T_M),a
-        move    #>TB_RECIP,y0
-        add     y0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        mpy     x0,y0,a
-        move    a1,y:(r3+G_ES)
-        bsr     RAND            ; jitter U * SPRY
         move    a1,x0
-        move    y:(r6+P_SPRY),y0
-        mpy     x0,y0,a
-        move    a1,y:(r6+T_OCT)
+        move    y0,a
+        asr     x0,a,a
+        move    a1,y:(r3+G_ES)
+        movem   p:(r0),y0       ; tier: 2 = half rate
+        move    y0,a
+        sub     #1,a
+        asl     a
+        move    a1,y:(r6+T_OCT) ; 0 or 2 (G_RB bit 1)
+        bsr     RAND            ; U, and the spray range for this SPRY
+        move    a1,y:(r3+G_PI)
+        move    y:(r6+P_SPRY),a
+        move    #>TB_SPRAY,x0
+        bsr     KLOOK
         move    y:(r6+S_LIVE),a
         tst     a
         bne     SP_LIVE
-        ; ---- frozen: centre P - J/2 + jitter * L/2, kept inside 0..L-J ----
-        move    y:(r6+S_FB),x0
-        move    x0,y:(r3+G_RB)
+        ; ---- frozen: playhead (SEEK * L + scan) plus U * spray * L, round the window ----
+        move    y:(r6+S_FB),a
+        move    y:(r6+T_OCT),x0
+        or      x0,a
+        move    a1,y:(r3+G_RB)
         move    y:(r6+S_L),x0
+        mpy     x0,y0,a         ; spray range in frames
+        move    a,y1
+        move    y:(r3+G_PI),x1
+        mpy     x1,y1,b         ; times U
         move    y:(r6+P_SEEK),y0
-        mpy     x0,y0,b         ; SEEK * L
+        mpy     x0,y0,a         ; SEEK * L
+        add     a,b
         move    y:(r6+S_S128),a
-        asr     #7,a,a
+        asr     #5,a,a
         add     a,b
+        tst     b               ; round the window (|offset| < L, playhead < 2L)
+        bge     SP_W1
+        add     x0,b
+SP_W1:
         cmp     x0,b
-        blt     SP_P
+        blt     SP_W2
         sub     x0,b
-SP_P:
-        move    y:(r6+T_J),a
-        asr     a
-        move    a1,x1
-        sub     x1,b            ; P - J / 2
-        move    y:(r6+T_OCT),y0
-        mpy     x0,y0,a         ; jitter * L / 2
-        asr     a
-        add     a,b
+SP_W2:
+        cmp     x0,b
+        blt     SP_W3
+        sub     x0,b
+SP_W3:
+        move    y:(r6+T_J),x1   ; at most L - J: a grain stays inside the window
         move    x0,a
-        move    y:(r6+T_J),x1
-        sub     x1,a            ; L - J
+        sub     x1,a
         cmp     a,b
         tfr     a,b     ifgt
         tst     b
-        bge     SP_F_OK
+        bge     SP_W4
         clr     b
-SP_F_OK:
+SP_W4:
         move    y:(r6+S_WOFF),x0
         add     x0,b
         bra     SP_DIR
 SP_LIVE:
-        ; ---- LIVE: d = 64 + J + SEEK * HCAP / 2 + |jitter| * HCAP / 4 behind the recorder ----
-        move    y:(r6+T_HB),x0
-        move    x0,y:(r3+G_RB)
+        ; ---- LIVE: d = 64 + J + SEEK * HCAP / 2 + |U| * spray * HCAP behind the recorder,
+        ; at most HCAP - J ----
+        move    y:(r6+T_HB),a
+        move    y:(r6+T_OCT),x0
+        or      x0,a
+        move    a1,y:(r3+G_RB)
         move    y:(r6+T_HCAP),x0
-        move    y:(r6+P_SEEK),y0
-        mpy     x0,y0,b
-        asr     b
-        move    y:(r6+T_OCT),a
+        mpy     x0,y0,a         ; spray range
+        move    a,y1
+        move    y:(r3+G_PI),a
         abs     a
-        move    a1,y0
+        move    a1,x1
+        mpy     x1,y1,b
+        move    y:(r6+P_SEEK),y0
         mpy     x0,y0,a
-        asr     #2,a,a
+        asr     a
         add     a,b
         move    y:(r6+T_J),x1
         add     x1,b
         move    #>64,y1
         add     y1,b
-        move    x0,a            ; at most HCAP - J
+        move    x0,a
         sub     x1,a
         cmp     a,b
         tfr     a,b     ifgt
@@ -482,17 +658,15 @@ SP_LIVE:
         sub     b,a
         tfr     a,b
 SP_DIR:
-        ; ---- reverse with chance SPRY / 2: start J further on, rate negative ----
+        ; ---- reverse when U' < REVT[SPRY]: start J further on, rate negative ----
         move    b1,y:(r3+G_PI)
         move    y:(r6+T_RI),x1
         move    y:(r6+T_RF),x0
         move    x1,y:(r3+G_RI)
         move    x0,y:(r3+G_RF)
+        movem   p:(r0),y1       ; REVT: the table after SPRAY (R0 kept since)
         bsr     RAND
-        abs     a               ; |U'| in 0..1
-        move    y:(r6+P_SPRY),b
-        asr     b
-        cmp     b,a             ; reverse when |U'| < SPRY / 2
+        cmp     y1,a
         bge     SP_END
         move    y:(r3+G_PI),b
         move    y:(r6+T_J),x0
@@ -516,6 +690,7 @@ RAND:
         move    #>$6ef35f,x0
         add     x0,a
         move    a1,y:(r6+S_SEED)
+        move    a1,a            ; (re-extended: the add can carry into A2)
         rts
 
 SILENCE:
@@ -529,6 +704,7 @@ TBASE:
 TABLE_BASE:
         move    #>TABLES,r4
         movec   #>$ffffff,m4
+        move    #128,n0         ; (KLOOK: the next table)
         rts
 
 ; ---- cold code: INIT, TRIG, ring callbacks ----
@@ -573,23 +749,31 @@ TRIG_NEW:
 TRIG_FROZEN:
         clr     b
         move    b1,y:(r6+S_LIVE)
-        move    y:(r6+S_FILL),a ; the whole writing half: its last FILL frames
         move    y:(r6+P_MODE),b
         tst     b
         beq     TRIG_FREEZE
-        ; HOLD: freeze everything recorded before the hold, or keep the window
-        ; when nothing new was recorded since the last freeze
-        move    #>MIN_WIN,x0
-        cmp     x0,a
-        bge     TRIG_FREEZE
-        move    y:(r6+S_L),a
-        tst     a
-        beq     TRIG_EMPTY
+        ; HOLD: new audio since the last freeze: freeze the whole slot (both halves,
+        ; recording stays stopped); none: keep the window
+        move    y:(r6+S_HW),b
+        brclr   #1,b1,TRIG_KEEP
+        move    y:(r6+S_RM),a
+        add     #1,a
+        move    a1,y:(r6+S_L)
+        clr     a
+        move    a,y:(r6+S_WOFF)
+        move    y:(r6+S_RB),a
+        or      #>1,a
+        move    a1,y:(r6+S_FB)
+        move    b1,a
+        and     #>1,a
+        move    a1,y:(r6+S_HW)
         bra     TRIG_START
+TRIG_KEEP:
+        move    y:(r6+S_L),b
+        tst     b
+        bne     TRIG_START      ; (no window yet: freeze what there is)
 TRIG_FREEZE:
-        move    y:(r6+S_FILL),x0 ; the last min(LEN, FILL) frames of the writing half
-        cmp     x0,a
-        tfr     x0,a    ifgt
+        move    y:(r6+S_FILL),a ; the whole writing half: its last FILL frames
         move    #>MIN_WIN,x0
         cmp     x0,a
         blt     TRIG_EMPTY
@@ -607,17 +791,15 @@ TRIG_FREEZE:
         add     #1,b
         move    b1,x1           ; half size
         move    y:(r6+S_HW),b
-        tst     b
-        beq     TRIG_H0
+        brclr   #0,b1,TRIG_H0
         add     x1,a
 TRIG_H0:
         move    a1,y:(r6+S_FB)
-        move    #>1,a
-        sub     b,a
+        move    b1,x0           ; the other half, no new audio yet; recording carries
+        move    #>1,a           ; on at the same offset (FILL is kept), so later freezes
+        eor     x0,a
+        and     #>1,a           ; take all the history in a half, up to HCAP
         move    a1,y:(r6+S_HW)
-        clr     a
-        move    a,y:(r6+S_WH)
-        move    a,y:(r6+S_FILL)
 TRIG_START:
         move    #>$7fffff,a
         move    a,y:(r6+S_ENV)
@@ -641,6 +823,7 @@ RING_LOST:
         move    a,y:(r6+S_FILL)
         move    a,y:(r6+S_ACT)
         move    a,y:(r6+S_L)
+        move    a,y:(r6+S_HL)
         move    a,y:(r6+G_BASE+G_BL)
         move    a,y:(r6+G_BASE+G_SIZE+G_BL)
         move    a,y:(r6+G_BASE+2*G_SIZE+G_BL)

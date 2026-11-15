@@ -3,7 +3,7 @@
   "abi_version": 1,
   "id": "org.murdenihcam.ram-granular",
   "display_name": "RAM GRANULAR",
-  "machine_version": "0.3",
+  "machine_version": "0.5",
   "category": "RAM",
   "short_label": "GR",
   "params": [
@@ -63,13 +63,13 @@
     {
       "name": "GRAN",
       "default": 64,
-      "transform": "unipolar_square_q23",
+      "transform": "raw14",
       "control": "continuous"
     },
     {
       "name": "SPRY",
       "default": 0,
-      "transform": "unipolar_q23",
+      "transform": "raw14",
       "control": "continuous"
     }
   ],
@@ -96,6 +96,18 @@
         "abi_symbol": 7
       },
       {
+        "symbol": "HALF_Y",
+        "abi_symbol": 8
+      },
+      {
+        "symbol": "HALF_Y2",
+        "abi_symbol": 8
+      },
+      {
+        "symbol": "ACC_X4",
+        "abi_symbol": 7
+      },
+      {
         "symbol": "ACC_X3",
         "abi_symbol": 7
       },
@@ -110,6 +122,10 @@
       {
         "symbol": "ACC_X2",
         "abi_symbol": 7
+      },
+      {
+        "symbol": "HALF_Y3",
+        "abi_symbol": 8
       },
       {
         "symbol": "TRIG_INFO",

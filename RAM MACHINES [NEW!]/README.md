@@ -173,23 +173,23 @@ Granulation of live audio — can be a granular delay or a player of held RAM au
 **parameters**\
 **PTCH** - grain pitch, ±32 semitones.
 
-**MODE** - REC records all the time; HOLD stops recording and keeps the buffer.
+**MODE** - REC records all the time; HOLD stops recording, and a trig then freezes the whole slot.
 
 **DEC** - fade after a trig, 127 = none.
 
-**DENS** - grain overlap, 0.5 to 3 (up to 3 grains).
+**DENS** - grain overlap, 0.5 to 3 (up to 3 grains). Above about 49 the grains run at 22 kHz, as on SMP-GR.
 
 **SEEK** - where the playhead starts in the frozen buffer; in LIVE, how far behind the recording the grains read.
 
 **SCAN** - 0 = LIVE (default). Above 0: playhead speed through the frozen buffer, -2x to +2x, 64 = still.
 
-**GRAN** - grain length, 3-116 ms.
+**GRAN** - grain length, 3 ms to 0.74 s.
 
-**SPRY** - random grain position and reverse chance.
+**SPRY** - random grain start, spreading over the whole buffer at 127. Above 64 some grains also play reversed (up to half).
 
-**NOTE:** the slot is used as two halves: a trig freezes one and recording moves to the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes what was recorded before the hold.
+**NOTE:** the slot is used as two halves: a trig freezes one (all of its history, up to about 0.7 s) and recording moves on in the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes the whole slot (about 1.4 s). The grains use SMP-GR's window shape and laws, so the knobs behave as on SMP-GR.
 
-**TRACKS / CPU (v0.3):** MKII 4,454 cycles, MKI 4,912 (4,148 with the program in SRAM): **10 tracks on an MKII**, **10 on an MKI** (11 with SRAM). RAM slots are the real limit, though: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+**TRACKS / CPU (v0.5):** MKII 5,258 cycles, MKI 5,918 (4,763 with the program in SRAM): **9 tracks on an MKII**, **8 on an MKI** (10 with SRAM). RAM slots are the real limit, though: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
 
 ---
 ## 6. RAM-P[ITCH] S[HIFTER]

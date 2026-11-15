@@ -207,29 +207,29 @@ window.MACHINES = [
   {
     "id": "RAM-GR",
     "name": "RAM-GR[ANULAR]",
-    "version": "0.3",
+    "version": "0.5",
     "category": "RAM",
     "lcdName": "RAM GRANULAR",
     "desc": "Granulation of live audio. By default it acts like a granular delay -- very insane sounds here.",
     "params": [
       ["PTCH", 64, null, 0, 127, "Grain pitch, ±32 semitones."],
-      ["MODE", 0, ["REC", "HOLD"], 0, 1, "REC records all the time; HOLD stops recording and keeps the buffer."],
+      ["MODE", 0, ["REC", "HOLD"], 0, 1, "REC records all the time; HOLD stops recording, and a trig then freezes the whole slot."],
       ["DEC", 127, null, 0, 127, "Fade after a trig; 127 = none."],
-      ["DENS", 64, null, 0, 127, "Grain overlap, 0.5 to 3 (up to 3 grains)."],
+      ["DENS", 64, null, 0, 127, "Grain overlap, 0.5 to 3 (up to 3 grains). Above about 49 the grains run at 22 kHz, as on SMP-GR."],
       ["SEEK", 0, null, 0, 127, "Where the playhead starts in the frozen buffer; in LIVE, how far behind the recording the grains read."],
       ["SCAN", 0, ["LIVE"], 0, 127, "0 = LIVE (default). Above 0: playhead speed through the frozen buffer, −2× to +2×, 64 = still."],
-      ["GRAN", 64, null, 0, 127, "Grain length, 3–116 ms."],
-      ["SPRY", 0, null, 0, 127, "Random grain position (up to half the window) and reverse chance (up to 1/2)."]
+      ["GRAN", 64, null, 0, 127, "Grain length, 3 ms to 0.74 s."],
+      ["SPRY", 0, null, 0, 127, "Random grain start, spreading over the whole buffer at 127. Above 64 some grains also play reversed (up to half)."]
     ],
     "aware": [
       "LIVE mode (SCAN 0) is the default: nothing freezes, the grains read just behind the recording, so it acts as a granular delay. Turn SCAN up from 0 and a trig freezes the buffer instead.",
-      "The slot is used as two halves: a trig freezes one and recording moves to the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes what was recorded before the hold.",
+      "The slot is used as two halves: a trig freezes one and recording moves to the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes the whole slot (about 1.4 s).",
       "Records the main output into the first free RAM slot (R1–R4). The frozen window is about 0.7 s on a 64K slot."
     ],
     "tracks": {
-      "mk2": "10",
-      "mk1": "10",
-      "sram": "11"
+      "mk2": "9",
+      "mk1": "8",
+      "sram": "10"
     },
     "variants": [
       {
