@@ -89,8 +89,9 @@
     disclaimer: "Disclaimer", licence: "License", footer: "Footer",
     samplersTitle: "Samplers: section title", samplersSub: "Samplers: section subtitle",
     ramTitle: "RAM machines: section title", ramSub: "RAM machines: section subtitle",
+    ramHowTitle: "RAM machines: how-to heading", ramHowSteps: "RAM machines: how-to steps",
     nfxTitle: "NFX effects: section title", nfxSub: "NFX effects: section subtitle",
-    tracksCaption: "Tracks caption (samplers, NFX)", ramTracksCaption: "Tracks caption (RAM machines)",
+    tracksCaption: "DSP caption (all machines)", ramTracksCaption: "RAM slot line (RAM machines)",
     ramDspLine: "RAM DSP line ({mk2}/{mk1} are filled in)"
   };
 
@@ -214,7 +215,7 @@
       f.appendChild(group("Track counts (DSP estimate)"));
       var tr = document.createElement("div"); tr.className = "row";
       ["mk2", "mk1", "sram"].forEach(function (k) {
-        tr.appendChild(field({ mk2: "MKII", mk1: "MKI", sram: "MKI with SRAM" }[k], m.tracks[k], function (v) { m.tracks[k] = v; }, { input: true }));
+        tr.appendChild(field({ mk2: "MKII DSP %", mk1: "MKI DSP %", sram: "MKI SRAM DSP %" }[k], m.tracks[k], function (v) { m.tracks[k] = v; }, { input: true }));
       });
       f.appendChild(tr);
 

@@ -1,5 +1,5 @@
 // Text on the site, outside the machine cards. Edit with tools/site-editor.html.
-// HTML is allowed (links, <b>, <code>). In ramDspLine, {mk2} and {mk1} are filled in per machine.
+// HTML is allowed (links, <b>, <code>). ramDspLine is no longer shown.
 window.SITE_TEXT = {
   "tagline": "Custom USR machines for the Elektron Machinedrum on the <a href=\"https://github.com/jmamma/MDX\">MDX X.20 firmware</a>, focused on sample mangling and effects processing.",
   "ask": "Let me know how you get on with these and if you have any suggestions!",
@@ -19,9 +19,16 @@ window.SITE_TEXT = {
   "samplersSub": "Playback and manipulation of samples in the UW ROM and/or E12 banks.",
   "ramTitle": "RAM machines",
   "ramSub": "Record and playback live audio into RAM in one machine. nUW world soundz",
+  "ramHowTitle": "How to use the RAM machines",
+  "ramHowSteps": [
+    "Make sure sound is coming through the chosen input (INPT). E.g. on ALL, make sure other tracks are playing.",
+    "Trigger the machine.",
+    "You should now hear the machine's effect. There is no need for RAM-R: the machine does its own recording and playback.",
+    "To change the envelope of the played-back audio, use the X.20 envelope (<b>FUNC+LFO → ROUTING</b>)."
+  ],
   "nfxTitle": "NFX effects",
   "nfxSub": "Effects that process the tracks before them.",
-  "tracksCaption": "The max number of tracks of this machine can run in one kit, estimated from its certified DSP cycles. ",
-  "ramTracksCaption": "RAM machines use one of the MD's RAM slots, so a pattern can play at most 4 of them on an MKII (R1–R4) and 2 on an MKI (R1–R2), or a mix of 4 RAM machines.",
+  "tracksCaption": "Worst-case DSP use of one track of this machine, as a share of the whole DSP, from its MDS certification. The firmware adds up every track in the kit and refuses a machine that would take it over 100%.",
+  "ramTracksCaption": "RAM machines also use one of the MD's RAM slots, so a pattern can play at most 4 of them on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R.",
   "ramDspLine": ""
 };

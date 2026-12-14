@@ -59,9 +59,15 @@
 ;  TRIG: 41 length  42 slice count  43 slice  44 mode  45/46/47 P[k], P[k+1], P[n]
 ;  48 seed depth
 
+; OPT2: DEC is gone (the track's envelope shapes the level). OPT3: PLAY in four
+; equal steps: 0..31 ONCE (the default: the slice plays once, fading out over
+; its last block or so, as DEC 0 did), 32..63 FWD, 64..95 REV, 96..127 BI (loop
+; at full level).
+; OPT3: RAND in DEC's place, a switch: 0 OFF, 1 ON: when ON every trig plays a
+; random slice (of SLIC) instead of SLNO.
 P_PTCH  equ 1
 P_SMPL  equ 2
-P_DEC   equ 3
+P_RAND  equ 3
 P_TIME  equ 4
 P_PLAY  equ 5
 P_MODE  equ 6
@@ -109,8 +115,10 @@ T_J     equ 47
 T_CTR   equ 48
 T_W     equ 49
 T_TZ    equ 50
-S_REL   equ 51
-T_W1    equ 52
+S_REL   equ 51                  ; PLAY ONCE end fade step (0 = none, 1..8)
+S_SEED  equ 52                  ; OPT3: RAND's random sequence (was T_W1)
+T_W1    equ T_CTR               ; OPT3: PLAY ONCE end point (scratch: SPLICE sets T_CTR later)
+T_SN    equ T_J                 ; OPT3: SLICE_SEL's slice setting (scratch)
 T_LEN   equ T_G0
 T_N     equ T_G1
 T_K     equ T_CO0
@@ -332,34 +340,10 @@ R_VB:
         move    a1,y:(r6+T_RPQ) ; playhead rate per sample * 2^17
 R_RATES_DONE:
 
-        ; ---- level: the decay envelope ----
-        move    y:(r6+P_DEC),a
-        asr     #7,a,a
-        move    #>127,x0
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        move    #0,x0
-        cmp     x0,a
-        tfr     x0,a    iflt
-        move    #>TB_DECAY,x0
-        add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        move    y:(r6+S_ENV),x0
-        mpy     x0,y0,a         ; envelope at the end of this block ...
-        move    #>$7fffff,x1
-        move    y0,b
-        cmp     x1,b
-        tfr     x0,a    ifeq    ; ... held exactly at DEC 127
-        move    a1,y:(r6+S_ENV)
-        move    #>ENV_OFF,x1
-        cmp     x1,a
-        bge     R_ENV_OK
-        clr     b               ; decayed away: this is the last block
-        move    b,y:(r6+S_ACT)
+        ; ---- level: the envelope, held where TRIG set it (OPT2: no DEC) ----
+        move    y:(r6+S_ENV),a
 R_ENV_OK:
-        ; ---- DEC 0 end fade: the gain follows FADE8 down to 0 over 8 blocks,
+        ; ---- PLAY ONCE end fade: the gain follows FADE8 down to 0 over 8 blocks,
         ; then the voice stops ----
         move    y:(r6+S_REL),b
         tst     b
@@ -474,13 +458,12 @@ PCM_B:
         ; DEC 0, fade out instead); nothing more once the end fade runs ----
         move    y:(r6+S_REL),a
         tst     a
-        bne     R_DONE
+        bne     R_DONE          ; nothing more once the end fade runs
         move    y:(r6+S_PI),a
-        move    y:(r6+P_DEC),b
-        move    #>128,x1
-        cmp     x1,b
+        move    y:(r6+P_PLAY),b
+        cmp     #>32,b
         bge     R_LOOP_AT
-        move    y:(r6+T_W1),x0  ; DEC 0: play once, fading out from W1
+        move    y:(r6+T_W1),x0  ; ONCE: play once, fading out from W1
         cmp     x0,a
         blt     R_NOWRAP
         move    #>1,b
@@ -498,14 +481,14 @@ R_LOOP_AT:
         move    a1,y:(r6+S_PI)
         move    #>1,x1
         move    y:(r6+S_PREV),b
-        move    y:(r6+P_PLAY),a
-        tst     a
-        bne     R_WRAP_REV
+        move    y:(r6+P_PLAY),a ; OPT3: 32..63 FWD, 64..95 REV, 96..127 BI
+        cmp     #>64,a
+        bge     R_WRAP_REV
         clr     b               ; FWD
         bra     R_WRAP_SET
 R_WRAP_REV:
-        cmp     x1,a
-        bne     R_WRAP_BI
+        cmp     #>96,a
+        bge     R_WRAP_BI
         move    x1,b            ; REV
         bra     R_WRAP_SET
 R_WRAP_BI:
@@ -542,11 +525,12 @@ R_DONE:
         rts
 PCM_ADD:
         move    b1,y1
-        dor     #32,PCM_ADD_END
+        dor     #32,PCM_ADD_END ; OPT: reordered, no interlocks
         move    x:(r0)+,x0      y:(r7),a
+        add     x1,b
         mac     x0,y1,a
-        add     x1,b    a,y:(r7)+
         move    b1,y1
+        move    a,y:(r7)+
 PCM_ADD_END:
         move    y:(r6+S_FADE),a
         move    #>1,x0
@@ -694,6 +678,11 @@ INIT:
         move    a,y:(r6+S_CNT)
         move    a,y:(r6+S_FADE)
         move    a,y:(r6+S_REL)
+        move    r1,a            ; OPT3: a different random sequence on every track
+        move    #>$2a5b3d,x0
+        add     x0,a
+        move    a1,y:(r6+S_SEED)
+        clr     a
         if      TRANS
         move    a,y:(r6+A_CNT)
         move    a,y:(r6+A_SKIP)
@@ -741,76 +730,29 @@ TRIG_INFO:
         movec   #>$ffffff,m2
         movec   #>$ffffff,m3
         if      TRANS
-        ; Slices at the analysed onsets if the analysis is of this SMPL setting
-        ; (a different length means a new sample bank: analyse again)
+        ; a different length than the analysis's: a new sample bank, analyse again
         move    y:(r6+P_SMPL),a
         move    y:(r6+A_KEY),x0
         cmp     x0,a
-        bne     TRIG_EVEN
+        bne     TRIG_SEL
         move    y:(r6+T_LEN),a
         move    y:(r6+A_LEN),x0
         cmp     x0,a
-        beq     TRIG_ONSETS
+        beq     TRIG_SEL
         move    #>NONE,a
         move    a1,y:(r6+A_KEY)
-        bra     TRIG_EVEN
-TRIG_ONSETS:
-        bsr     ONSET_BOUNDS    ; S_LO, T_N, T_K; B1 = hi
-        bra     TRIG_WINDOW
-TRIG_EVEN:                      ; otherwise SLIC equal slices
+TRIG_SEL:
         endif
-        ; n = SLIC + 1, k = SLNO mod n, both settings at most 63
-        move    #>63,x0
-        move    y:(r6+P_SLIC),a
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        add     #1,a
-        move    a1,y:(r6+T_N)
-        move    a1,x1
         move    y:(r6+P_SLNO),a
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        dor     #63,TRIG_MOD    ; dor, not do: the loop address must be PC-relative
-        tfr     a,b
-        sub     x1,b
-        tfr     b,a     ifge
-TRIG_MOD:
-        move    a1,y:(r6+T_K)
-        if      TRANS
-        clr     a               ; equal slices (Y+6 is THRS here)
-        move    a1,y:(r6+T_MODE)
-        else
-        move    y:(r6+P_MODE),a
-        move    #>MAX_MODE,x0
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        move    a1,y:(r6+T_MODE)
-        move    #>SEED_MODES,x0
-        cmp     x0,a
-        blt     TRIG_BOUNDS
-        bsr     SEEDSUM         ; Perlin seeds: prefix sums P[k], P[k+1], P[n]
-        endif
-TRIG_BOUNDS:
-        ; the window: boundaries k and k + 1, at least MIN_WIN frames apart
-        move    y:(r6+T_K),a
-        bsr     BOUND
-        move    b1,y:(r6+S_LO)
-        move    y:(r6+T_K),a
-        add     #1,a
-        bsr     BOUND
-TRIG_WINDOW:
-        move    y:(r6+S_LO),x0
-        move    #>MIN_WIN,a
-        add     x0,a
-        cmp     a,b
-        tfr     a,b     iflt
-        move    b1,y:(r6+S_HI)
-        sub     x0,b
-        move    b1,y:(r6+S_WIN)
-        move    y:(r6+S_HI),b
-        add     x0,b
-        sub     #1,b
-        move    b1,y:(r6+S_MIR)
+        move    y:(r6+P_RAND),b ; OPT3 RAND ON (1): a random slice at each trig
+        tst     b
+        beq     TRIG_SN
+        bsr     RNG
+        asr     #10,a,a         ; bits 10..15 of the random value: 0..63
+        and     #>$3f,a
+TRIG_SN:
+        move    a1,y:(r6+T_SN)
+        bsr     SLICE_SEL
         move    x0,y:(r6+S_GI)
         move    x0,y:(r6+S_PI)
         clr     a
@@ -820,8 +762,11 @@ TRIG_WINDOW:
         move    a,y:(r6+S_REL)
         move    y:(r6+P_PLAY),b
         move    #>1,x0
-        cmp     x0,b
-        tfr     x0,a    ifeq    ; REV starts reversed; FWD and BI forwards
+        cmp     #>64,b          ; OPT3: REV (64..95) starts reversed; the others forwards
+        blt     TRIG_PLAY_OK
+        cmp     #>96,b
+        tlt     x0,a
+TRIG_PLAY_OK:
         move    a1,y:(r6+S_PREV)
         move    a1,y:(r6+S_GREV)
         if      TIME_GRAN
@@ -839,6 +784,96 @@ TRIG_WINDOW:
 TRIG_EMPTY:
         clr     a
         move    a,y:(r6+S_ACT)
+        rts
+
+; OPT3: the window of slice T_SN (mod n): S_LO, S_HI, S_WIN, S_MIR, T_N, T_K;
+; at the analysed onsets when the analysis is of this SMPL setting and length,
+; otherwise SLIC equal slices. Needs T_LEN = the length, R4 = TABLES, M0..M3
+; linear. X0 = S_LO on return.
+SLICE_SEL:
+        if      TRANS
+        ; Slices at the analysed onsets if the analysis is of this SMPL setting
+        ; (a different length means a new sample bank: analyse again)
+        move    y:(r6+P_SMPL),a
+        move    y:(r6+A_KEY),x0
+        cmp     x0,a
+        bne     SS_EVEN
+        move    y:(r6+T_LEN),a
+        move    y:(r6+A_LEN),x0
+        cmp     x0,a
+        beq     SS_ONSETS
+        bra     SS_EVEN
+SS_ONSETS:
+        bsr     ONSET_BOUNDS    ; S_LO, T_N, T_K; B1 = hi
+        bra     SS_WINDOW
+SS_EVEN:                      ; otherwise SLIC equal slices
+        endif
+        ; n = SLIC + 1, k = SLNO mod n, both settings at most 63
+        move    #>63,x0
+        move    y:(r6+P_SLIC),a
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        add     #1,a
+        move    a1,y:(r6+T_N)
+        move    a1,x1
+        move    y:(r6+T_SN),a
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        dor     #63,SS_MOD    ; dor, not do: the loop address must be PC-relative
+        tfr     a,b
+        sub     x1,b
+        tfr     b,a     ifge
+SS_MOD:
+        move    a1,y:(r6+T_K)
+        if      TRANS
+        clr     a               ; equal slices (Y+6 is THRS here)
+        move    a1,y:(r6+T_MODE)
+        else
+        move    y:(r6+P_MODE),a
+        move    #>MAX_MODE,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    a1,y:(r6+T_MODE)
+        move    #>SEED_MODES,x0
+        cmp     x0,a
+        blt     SS_BOUNDS
+        bsr     SEEDSUM         ; Perlin seeds: prefix sums P[k], P[k+1], P[n]
+        endif
+SS_BOUNDS:
+        ; the window: boundaries k and k + 1, at least MIN_WIN frames apart
+        move    y:(r6+T_K),a
+        bsr     BOUND
+        move    b1,y:(r6+S_LO)
+        move    y:(r6+T_K),a
+        add     #1,a
+        bsr     BOUND
+SS_WINDOW:
+        move    y:(r6+S_LO),x0
+        move    #>MIN_WIN,a
+        add     x0,a
+        cmp     a,b
+        tfr     a,b     iflt
+        move    b1,y:(r6+S_HI)
+        sub     x0,b
+        move    b1,y:(r6+S_WIN)
+        move    y:(r6+S_HI),b
+        add     x0,b
+        sub     #1,b
+        move    b1,y:(r6+S_MIR)
+        rts
+
+; OPT3 RAND: A1 = the next random value of this track's sequence (S_SEED * $19660D
+; + $6EF35F mod 2^24, signed Q23); it carries on from trig to trig.
+RNG:
+        move    y:(r6+S_SEED),x0
+        move    #>$19660d,y0
+        mpy     x0,y0,a
+        asr     a
+        move    a0,a
+        move    #>$6ef35f,x0
+        add     x0,a
+        move    a1,y:(r6+S_SEED)
+        move    a1,a            ; (re-extended)
         rts
 
 ; B1 = frame of slice boundary A1 (0..n): 0 at 0, the length at n, otherwise

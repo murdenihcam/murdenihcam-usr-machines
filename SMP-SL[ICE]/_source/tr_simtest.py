@@ -214,6 +214,8 @@ def scenario(tag, pcm, internal, step, params, events=(), blocks=200, track=3, f
     if not fast:
         bad = [i for i, (g, w) in enumerate(zip(got, want)) if g != w]
         status = "OK" if not bad and len(got) == blocks else f"MISMATCH in blocks {bad[:8]}"
+        if bad and __import__("os").environ.get("TR_ONLY"):
+            print("   first bad block", bad[0], "got", got[bad[0]][:6], "want", want[bad[0]][:6])
         lines = (S.WORK / f"{run_tag}.log").read_text().splitlines()
         for space, rng, ref in (("y", range(9, 64), t.y), ("x", XSTATE, t.x)):
             start = max(i for i, line in enumerate(lines) if line.startswith("display %s:$%x" % (space, S.R6 + rng[0])))
@@ -223,6 +225,8 @@ def scenario(tag, pcm, internal, step, params, events=(), blocks=200, track=3, f
                     break
                 vals += [int(v[1:], 16) for v in line.split("=")[-1].split()]
             wrong = [k for k, v in zip(rng, vals) if v != ref[k] & 0xFFFFFF]
+            if wrong and __import__("os").environ.get("TR_ONLY"):
+                print("  ", space, [(k, hex(vals[k - rng[0]]), hex(ref[k] & 0xFFFFFF)) for k in wrong[:10]])
             if wrong or len(vals) != len(rng):
                 status += f", {space.upper()} DIFFERS at +{wrong[:6]}"
     return status, cycles, services, kinds, t
@@ -253,6 +257,12 @@ if __name__ == "__main__":
          {40: {"smpl": other}, 120: {"trig": True, "slno": 4}, 160: {"smpl": 5, "trig": True}}, 220),
         ("time_grain", loop, internal, full, {**base, "dec": 127, "slic": 3, "slno": 2, "time": 100},
          {60: {"time": 127}, 100: {"time": 70, "play": 2}, 140: {"trig": True, "time": 127, "ptch": 80}}, 200),
+        # OPT3 RAND: random slices at loop passes, equal slices then onsets, PLAY BI
+        ("rand_even_then_onsets", loop, internal, full, {**base, "slic": 8, "slno": 2, "ptch": 100, "rand": 127},
+         {150: {"trig": True, "rand": 60, "play": 2}, 200: {"rand": 0}}, 260),
+        ("rand_dense", dense, None, full, {**base, "slic": 32, "ptch": 110, "time": 40, "rand": 90},
+         {180: {"trig": True, "slno": 9}, 195: {"trig": True}, 210: {"trig": True}, 225: {"trig": True, "rand": 0},
+          240: {"trig": True, "rand": 1}}, 260),
         ("dense", dense, None, full, {**base, "dec": 0, "slic": 32},
          {180: {"trig": True, "slno": 17}, 200: {"trig": True, "slno": 31, "slic": 10}}, 260),
         ("preset_full_list", dense, None, full, {**base, "dec": 0, "slic": 20, "slno": 7, "thrs": 30},
@@ -261,9 +271,13 @@ if __name__ == "__main__":
     if BANK == 0:                                # E12 only: every scenario plays its material from bank 0
         runs = [(r[0], r[1], r[1]) + tuple(r[3:]) for r in runs]
     print("machine:", NAME)
+    if __import__("os").environ.get("TR_ONLY"):
+        runs = [r for r in runs if r[0] == __import__("os").environ["TR_ONLY"]]
     all_ok = True
     print("\n1. audio and state, simulator against the model")
     for tag, pcm, internal_pcm, step, params, events, blocks, *preset in runs:
+        if __import__("os").environ.get("TR_BLOCKS"):
+            blocks = int(__import__("os").environ["TR_BLOCKS"])
         status, _, _, _, t = scenario(tag, pcm, internal_pcm, step, params, events, blocks,
                                       preset=preset[0] if preset else None)
         all_ok &= status == "OK"

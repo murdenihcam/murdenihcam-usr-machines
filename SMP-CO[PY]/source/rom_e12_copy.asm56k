@@ -1,0 +1,4 @@
+; SMP-CM "ROM+E12 COPY MACHINE": SMPL 1..48 are UW ROM slots, E1..E21 the internal samples.
+BANK_ID  equ -1
+UW_SLOTS equ 48
+        include 'copy_engine.inc'

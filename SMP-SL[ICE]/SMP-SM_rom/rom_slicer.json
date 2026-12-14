@@ -3,7 +3,7 @@
   "display_name": "ROM SLICER",
   "category": "SMP",
   "short_label": "SM",
-  "machine_version": "0.6",
+  "machine_version": "0.7",
   "params": [
     {
       "name": "PTCH",
@@ -19,10 +19,22 @@
       "transform": "index"
     },
     {
-      "name": "DEC",
+      "name": "RAND",
       "default": 0,
-      "transform": "raw14",
-      "control": "continuous"
+      "min": 0,
+      "max": 1,
+      "transform": "boolean",
+      "control": "switch",
+      "value_text": [
+        {
+          "value": 0,
+          "text": "OFF"
+        },
+        {
+          "value": 1,
+          "text": "ON"
+        }
+      ]
     },
     {
       "name": "TIME",
@@ -34,19 +46,27 @@
       "name": "PLAY",
       "default": 0,
       "min": 0,
-      "max": 2,
+      "max": 127,
       "transform": "index",
       "value_text": [
         {
-          "value": 0,
+          "min": 0,
+          "max": 31,
+          "text": "ONCE"
+        },
+        {
+          "min": 32,
+          "max": 63,
           "text": "FWD"
         },
         {
-          "value": 1,
+          "min": 64,
+          "max": 95,
           "text": "REV"
         },
         {
-          "value": 2,
+          "min": 96,
+          "max": 127,
           "text": "BI"
         }
       ]
@@ -134,5 +154,5 @@
     ]
   },
   "max_track_cycles": 3900,
-  "description": "UW ROM (SMPL 1..48) sample slicer with slices at detected transients. The selected sample is analysed in the background (well under a second while the track is quiet); THRS sets how strong a transient must be (energy rise x1.25 at 0 to x4 at 127), SLIC the most slices, up to 32 (the strongest transients), SLNO the slice; until the analysis has the sample, SLIC equal slices. DEC 0 plays the slice once, 1..126 decay while PLAY FWD/REV/BI loops it, 127 loops forever. TIME slows the playhead with SMP-ST's splice stretch at unchanged pitch; above half way it also shortens the grains (1494 down to 909 samples). PTCH +-32 semitones."
+  "description": "Slicer for UW ROM samples (SMPL 1..48) with slices at detected transients (analysed in the background; until then SLIC equal slices). RAND ON plays a random slice at every trig instead of SLNO. PLAY ONCE (default) plays the slice once and fades out at its end; FWD, REV, BI loop it at full level. TIME slows the playhead at unchanged pitch; above half way it also shortens the grains. THRS transient strength, SLIC most slices (up to 32), SLNO the slice, PTCH +-32 semitones. No decay: shape the level with the track envelope."
 }

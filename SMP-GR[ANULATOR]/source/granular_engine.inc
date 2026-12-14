@@ -45,9 +45,12 @@
 ;   blocks)  +4 gain reached at the end of the last block  +5 its slot mask bits
 ;   +6/7 position int/frac
 
+; OPT2: DEC is gone (the track's envelope shapes the level, as DEC 127 did).
+; OPT3: SHPE in its place (raw14): the grains' fades, 0 linear (as before) ...
+; 64 smoothstep, then 2, 4 and 8 times shorter smoothstep fades up to 127.
 P_PTCH  equ 1
 P_SMPL  equ 2
-P_DEC   equ 3
+P_SHPE  equ 3
 P_DENS  equ 4
 P_SEEK  equ 5
 P_SCAN  equ 6
@@ -78,6 +81,8 @@ T_F     equ 30                  ; pitch fraction
 T_OCT   equ 31                  ; octave
 T_BUF   equ 32                  ; first slot of the buffer, 0 or 2
 T_N0    equ 33                  ; frames to read
+T_SHJ   equ 34                  ; OPT3: SHPE, extra fade shift (0..3)
+T_SHM   equ 35                  ; OPT3: SHPE, smoothstep amount (Q23)
 H_ACC   equ 40
 
 V_TD    equ 0
@@ -113,25 +118,30 @@ TABLE_BASE:
         asl     #17,a,a
         move    a1,y:(r6+T_RQ)
 
-        ; ---- level: decay envelope (DEC 127 holds it) times the DENS correction ----
-        ; (raw14 settings are below 128 * 128: no clamping needed)
-        move    y:(r6+P_DEC),a
-        move    #>TB_DECAY,x0
-        bsr     KLOOK           ; Y0 = decay multiplier per block
+        ; ---- level: the envelope (OPT2: no DEC, held where TRIG set it) times
+        ; the DENS correction ----
         move    y:(r6+S_ENV),x1
-        mpy     x1,y0,a         ; envelope at the end of this block ...
-        move    #>$7fffff,x0
-        move    y0,b
-        cmp     x0,b
-        tfr     x1,a    ifeq    ; ... held exactly at DEC 127
-        move    a1,y:(r6+S_ENV)
-        move    a1,x1
-        move    #>ENV_OFF,x0
-        cmp     x0,a
-        bge     R_ENV_OK
-        clr     b               ; decayed away: this is the last block
-        move    b,y:(r6+S_ACT)
 R_ENV_OK:
+        ; ---- OPT3 SHPE: below 64 the smoothstep amount s / 64; from 64 full
+        ; smoothstep and (s - 64) / 16 more fade shift ----
+        move    y:(r6+P_SHPE),a
+        asr     #7,a,a
+        move    a1,a
+        move    #>64,x0
+        cmp     x0,a
+        blt     SH_LOW
+        sub     x0,a
+        asr     #4,a,a
+        move    a1,y:(r6+T_SHJ)
+        move    #>$7fffff,a
+        move    a1,y:(r6+T_SHM)
+        bra     SH_SET
+SH_LOW:
+        asl     #17,a,a
+        move    a1,y:(r6+T_SHM)
+        clr     a
+        move    a1,y:(r6+T_SHJ)
+SH_SET:
         move    y:(r6+P_DENS),a
         asr     #7,a,a
         move    a1,n2           ; DENS setting, for SPAWN
@@ -496,10 +506,34 @@ PCM_ADDR:
         bne     BF_ALIVE
         bsr     FREE_GRAIN      ; its last block
 BF_ALIVE:
-        move    x:(r5+V_SH),y0
+        move    x:(r5+V_SH),b
+        move    y:(r6+T_SHJ),x0 ; OPT3 SHPE: shorter fades
+        add     x0,b
+        move    b1,y0
         asl     y0,a,a          ; t / fade = t << fade shift
-        move    y:(r6+T_MG),y1
         move    a,x1            ; min(1, t / fade): the limiter clips (linear fade)
+        move    y:(r6+T_SHM),b  ; OPT3 SHPE: g + m g (1 - g) (2 g - 1), towards smoothstep
+        tst     b
+        beq     SH_LIN
+        move    b1,y1
+        move    #>$7fffff,a
+        sub     x1,a
+        move    a1,x0
+        mpy     x0,x1,a         ; g (1 - g)
+        move    a1,x0
+        move    x1,b
+        move    #>$400000,y0
+        sub     y0,b
+        asl     b
+        move    b1,y0           ; 2 g - 1
+        mpy     x0,y0,a
+        move    a1,x0
+        mpy     x0,y1,a         ; times m
+        move    x1,b
+        add     a,b
+        move    b,x1
+SH_LIN:
+        move    y:(r6+T_MG),y1
         mpy     x1,y1,a
         move    a,y1            ; gain at the end of the block
         move    x:(r5+V_G),b    ; gain at its start

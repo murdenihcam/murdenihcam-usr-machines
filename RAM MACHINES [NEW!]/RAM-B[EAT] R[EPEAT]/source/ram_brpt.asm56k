@@ -1,0 +1,803 @@
+; RAM-BR "RAM REPEAT": beat repeat on the main output (mono, as RAM-R records
+; it). The main output goes into a ring in a RAM slot's memory, lent by
+; RAM_WORKSPACE (slot hunting and clearing: ram_ring.inc, shared with RAM-ST),
+; all the time (like RAM-GR), so every trig takes fresh audio; recording only
+; waits when a long HOLD roll would overwrite its own slice. A TRIG latches the last
+; LEN of audio and repeats it RPT times (127 = HOLD: until the next trig); a
+; retrig repeat (TRIGGER_INFO bit 16) restarts the roll on the same audio, so
+; MD retrigs become stutter rolls. Each repeat can get shorter (SHRT), step in
+; pitch (STEP), be gated (GATE) or, with FLUX, play reversed, be skipped or be
+; detuned. Reads take the nearest frame (as SMP-ST); a repeat ends and starts
+; with short ramps.
+;
+; Parameters, Y:(r6+1..8):
+;   1 PTCH  raw14 bipolar  (setting - 64) / 2 semitones: -32..+32
+;   2 LEN   tempo          setting n = n/4 sixteenths: 2 = 1/32 .. 32 = 1/2 bar
+;   3 DEC   raw14          decay over the roll, 60 dB in 0.03..30 s; 127 = no decay
+;   4 RPT   raw14          17 equal zones of the turn: 1..16 repeats, then HOLD (until the next trig)
+;   5 FADE  raw14 bipolar  64 = none; right: repeats fade out over the roll, left: fade in
+;                          from quiet; further from 64 = deeper (HOLD: over 16 repeats)
+;   6 STEP  raw14 bipolar  pitch step per repeat, whole semitones, -12..+12 over the turn
+;   7 GATE  unipolar Q23   audible share of each repeat; 127 = all
+;   8 FLUX  unipolar Q23   chance per repeat (up to 1/2 each) of a reversed repeat (still exactly
+;                          one repeat long, so the next lands in time) and of +-1 semitone
+;
+; Y state: 9 slot  10 ring base  11 ring mask  12 words cleared  13 CAP
+; 14 write offset  15 FILL  16 window's first frame  17 window length  18 playing
+; 19 repeat number  20 repeat length  21 samples played in it  22, 23 position
+; (24.24 frames from the window's start)  24, 25 rate (24.24, negative = reverse)
+; 26 envelope  27 gate level at the last segment's end  28 random seed
+; 29 gate length  30 skipped repeat  31 repeats in the roll (0 = HOLD)  32.. scratch.
+
+P_PTCH  equ 1
+P_INPT  equ 2                   ; OPT2: the recorded source (ram_input.inc); DEC is gone
+P_LEN   equ 3
+P_RPT   equ 4
+P_FADE  equ 5
+P_STEP  equ 6
+P_GATE  equ 7
+P_FLUX  equ 8
+S_SLOT  equ 9
+S_RB    equ 10
+S_RM    equ 11
+S_CLR   equ 12
+S_CAP   equ 13
+S_W     equ 14
+S_FILL  equ 15
+S_WOFF  equ 16
+S_L     equ 17
+S_ACT   equ 18
+S_K     equ 19
+S_LK    equ 20
+S_T     equ 21
+S_P     equ 22
+S_PH    equ 23
+S_RI    equ 24
+S_RF    equ 25
+S_ENV   equ 26
+S_GAIN  equ 27
+S_SEED  equ 28
+S_GL    equ 29
+S_SKIP  equ 30
+S_NREP  equ 31
+T_N     equ 32
+T_O     equ 33
+T_REM   equ 34
+T_GE    equ 35
+T_F     equ 36
+T_OCT   equ 37
+T_SCR   equ 38
+T_G     equ 39
+T_GSH   equ 40
+T_DPS   equ 41
+T_HP    equ 42
+T_HS    equ 43
+S_FL    equ 44
+T_AD    equ 45                  ; OPT: the slice's ring address (0: it straddles the ring's end)
+S_IP    equ 46                  ; OPT2: the input ring position (ram_input.inc)
+S_LA    equ 47                  ; OPT3: the last lent memory (ram_ring.inc refit skip)
+S_LW    equ 48
+
+MIN_LK  equ 64                  ; shortest repeat in samples
+ENV_OFF equ $000040             ; envelope level treated as silent (about -100 dB)
+SEED0   equ $35a1c7             ; random seed of track 0
+RING_MAX equ $40000             ; ring sizes for ram_ring.inc
+RING_MIN equ $4000
+CHUNK   equ 256
+MARGIN  equ 2048
+
+        section RAM_BRPT
+RENDER:
+        movec   #>$ffffff,m6
+        bsr     IN_TICK         ; OPT2: the input ring position moves on every block
+        include 'ram_ring.inc'
+RING_READY:
+        ; always recording, except when the writer would reach the slice a roll plays
+        ; (first frame WOFF): only after about a ring minus the slice of HOLD
+        move    y:(r6+S_ACT),a
+        tst     a
+        beq     R_REC
+        move    y:(r6+S_WOFF),a
+        move    y:(r6+S_W),x0
+        sub     x0,a
+        move    y:(r6+S_RM),x0
+        and     x0,a
+        move    a1,a            ; (AND leaves A2: extend the masked distance again)
+        move    #>64,x0
+        cmp     x0,a
+        blt     R_PLAY
+R_REC:
+        ; ---- capture the INPT source, mono, into the ring (OPT2: ram_input.inc) ----
+        move    y:(r6+S_RB),a   ; the write offset steps by 32 in a ring of 2^n >= 2^14:
+        move    y:(r6+S_W),x0   ; a block never wraps
+        add     x0,a
+        move    a1,r1
+        bsr     CAPTURE
+CAP_END:
+        move    y:(r6+S_W),a
+        move    #>32,x0
+        add     x0,a
+        move    y:(r6+S_RM),x1
+        and     x1,a
+        move    a1,y:(r6+S_W)
+        move    y:(r6+S_CAP),x1
+        move    y:(r6+S_FILL),a
+        add     x0,a
+        cmp     x1,a
+        tfr     x1,a    ifgt
+        move    a1,y:(r6+S_FILL)
+        move    y:(r6+S_ACT),a
+        tst     a
+        beq     SILENCE
+
+R_PLAY:
+        bsr     TBASE
+        ; OPT2: no DEC: the roll's envelope stays where TRIG set it (as DEC 127 did);
+        ; the track's own envelope shapes the level
+R_ENV_OK:
+        clr     a
+        move    a,y:(r6+T_O)
+        move    #>32,a
+        move    a1,y:(r6+T_REM)
+
+; ---- one segment: the rest of the block or of the repeat, whichever is shorter ----
+SEG:
+        ; the gate, from GATE now: GATE * length (127 = all), so turning it acts at once
+        move    y:(r6+S_LK),x0
+        move    y:(r6+P_GATE),y0
+        mpy     x0,y0,a
+        move    #>$7f0000,y1
+        move    y0,b
+        cmp     y1,b
+        tfr     x0,a    ifge
+        move    a1,y:(r6+S_GL)
+        ; segment: to the block's end, the repeat's end, or the gate, whichever comes first
+        move    y:(r6+S_LK),a
+        move    y:(r6+S_T),x0
+        sub     x0,a
+        move    y:(r6+T_REM),x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    y:(r6+S_GL),b   ; the gate ahead: at most up to it
+        move    y:(r6+S_T),x0
+        sub     x0,b
+        ble     SEG_NG
+        cmp     b,a
+        tfr     b,a     ifgt
+SEG_NG:
+        move    a1,y:(r6+T_N)
+        ; gate level at the segment's end: 0 at the repeat's end, past the gate, or skipped
+        move    y:(r6+S_T),b
+        add     a,b             ; t at the end
+        clr     a
+        move    y:(r6+S_LK),x0
+        cmp     x0,b
+        bge     SEG_GE
+        move    y:(r6+S_GL),x0
+        cmp     x0,b
+        bge     SEG_GE
+        move    y:(r6+S_SKIP),b
+        tst     b
+        bne     SEG_GE
+        move    y:(r6+S_ENV),x0 ; the envelope times this repeat's FADE level
+        move    y:(r6+S_FL),y0
+        mpy     x0,y0,a
+SEG_GE:
+        move    a1,y:(r6+T_GE)
+        move    y:(r6+T_N),b
+        move    b1,n1
+        ; ---- two grain heads add into temporary X: the playhead P moves through
+        ; the slice at the tempo (1 frame a sample, backwards in a reverse repeat);
+        ; each head reads at the repeat's pitch rate around it and jumps back by a
+        ; grain G (where its triangle fade is 0), so pitch changes but the slice's
+        ; timing stays. At the plain rate the one head at phase 1/2 reads P itself.
+        ; phase step per sample = (head rate - playhead rate) / G, Q23
+        move    y:(r6+S_RI),a
+        move    y:(r6+S_RF),a0
+        asl     #20,a,a         ; head rate, Q4.20
+        move    #>$100000,x0    ; playhead rate: +-1
+        tst     a
+        bge     SEG_RP
+        move    #>$f00000,x0
+SEG_RP:
+        sub     x0,a
+        move    y:(r6+T_GSH),x0 ; >> (log2 G - 3)
+        asr     x0,a,a
+        move    a1,y:(r6+T_DPS)
+        move    a1,x0           ; the segment's step: n times it
+        move    y:(r6+T_N),y0
+        mpy     x0,y0,a
+        asr     a
+        move    a0,a
+        move    a1,y:(r6+T_HS)
+        ; OPT: a silent segment (level 0 at its start and its end) reads nothing
+        move    y:(r6+T_GE),a
+        move    y:(r6+S_GAIN),x0
+        or      x0,a
+        beq     SEG_SIL
+        move    y:(r6+T_O),n0
+ACC_X:
+        move    #>$000000,r0    ; kind 3 / TEMP_X
+        nop
+        lua     (r0)+n0,r0
+        clr     a
+        dor     n1,SEG_CLR_END
+        move    a,x:(r0)+
+SEG_CLR_END:
+        move    y:(r6+S_PH),a   ; head A
+        bsr     SHEAD
+        move    y:(r6+S_PH),a   ; head B, half a grain on
+        move    #>$400000,x0
+        add     x0,a
+        bsr     WRAP1
+        bsr     SHEAD
+        ; ---- the gain ramp from the last level to this segment's end level, to the output ----
+        move    y:(r6+S_GAIN),b
+        move    y:(r6+T_GE),a
+        move    a1,y:(r6+S_GAIN)
+        sub     b,a             ; step = (end - start) / n
+        move    a1,y:(r6+T_SCR)
+        move    y:(r6+T_N),x0
+        bsr     DIVN
+        move    a1,x1
+        move    y:(r6+T_O),n0
+ACC_X2:
+        move    #>$000000,r0    ; kind 3 / TEMP_X
+        nop
+        lua     (r0)+n0,r0
+        move    y:(r6+S_GAIN),b
+        move    y:(r6+T_SCR),a
+        sub     a,b             ; the start level again
+        dor     n1,SEG_G_END
+        move    x:(r0)+,x0
+        move    b1,y1
+        mpy     x0,y1,a
+        add     x1,b
+        move    a,y:(r7)+
+SEG_G_END:
+SEG_MOVE:
+        ; ---- the playhead and the phase move on ----
+        move    y:(r6+T_N),x0
+        move    y:(r6+S_P),a
+        move    y:(r6+S_RI),b
+        tst     b
+        bge     SEG_PF
+        sub     x0,a
+        bra     SEG_PW
+SEG_PF:
+        add     x0,a
+SEG_PW:
+        move    y:(r6+S_LK),x0  ; wrapped inside the repeat
+        tst     a
+        bge     SEG_PW1
+        add     x0,a
+SEG_PW1:
+        cmp     x0,a
+        blt     SEG_PW2
+        sub     x0,a
+SEG_PW2:
+        move    a1,y:(r6+S_P)
+        move    y:(r6+S_PH),a
+        move    y:(r6+T_HS),x0
+        add     x0,a
+        bsr     WRAP1
+        move    a1,y:(r6+S_PH)
+        ; ---- advance: the segment's samples; a new repeat at the repeat's end ----
+        move    y:(r6+T_N),x0
+        move    y:(r6+S_T),a
+        add     x0,a
+        move    a1,y:(r6+S_T)
+        move    y:(r6+T_O),a
+        add     x0,a
+        move    a1,y:(r6+T_O)
+        move    y:(r6+T_REM),a
+        sub     x0,a
+        move    a1,y:(r6+T_REM)
+        move    y:(r6+S_T),a
+        move    y:(r6+S_LK),x0
+        cmp     x0,a
+        blt     SEG_MORE
+        move    y:(r6+S_K),a    ; the next repeat, unless the roll is over
+        add     #1,a
+        move    a1,y:(r6+S_K)
+        move    y:(r6+S_NREP),b
+        tst     b
+        beq     SEG_NEXT        ; HOLD
+        cmp     b,a
+        blt     SEG_NEXT
+        clr     a               ; done: silence for the rest of the block
+        move    a,y:(r6+S_ACT)
+        move    y:(r6+T_REM),a
+        tst     a
+        beq     SEG_DONE
+        move    a1,n1
+        clr     a
+        dor     n1,SEG_Z_END
+        move    a,y:(r7)+
+SEG_Z_END:
+        rts
+SEG_SIL:
+        clr     a               ; OPT: the silent segment's samples
+        rep     n1
+        move    a,y:(r7)+
+        bra     SEG_MOVE
+SEG_NEXT:
+        bsr     REPEAT
+SEG_MORE:
+        move    y:(r6+T_REM),a
+        tst     a
+        bne     SEG
+SEG_DONE:
+        rts
+
+; One grain head at phase A1 (Q23) for the segment (T_N samples from T_O): positions
+; P + (phase - 1/2) G onwards at the head rate, wrapped inside the repeat, read and
+; added into temporary X faded from tri(phase) to tri(phase + segment step).
+SHEAD:
+        move    a1,y:(r6+T_HP)
+        move    #>$400000,x0
+        sub     x0,a
+        move    y:(r6+T_GSH),x0 ; (phase - 1/2) * G as 24.24: >> (23 - log2 G)
+        move    #>20,b
+        sub     x0,b
+        move    b1,x0
+        asr     x0,a,a
+        move    y:(r6+S_P),x0
+        add     x0,a
+        move    y:(r6+S_LK),y0  ; inside 0..LK (|offset| <= G/2 <= LK/2)
+        tst     a
+        bge     SH_W1
+        add     y0,a
+SH_W1:
+        cmp     y0,a
+        blt     SH_W2
+        sub     y0,a
+SH_W2:
+        move    y:(r6+T_O),n0
+POSITIONS:
+        move    #>$000000,r0    ; kind 4 / TEMP_Y
+        nop
+        lua     (r0)+n0,r0
+        move    y:(r6+S_RI),x1
+        move    y:(r6+S_RF),x0
+        move    y:(r6+T_AD),y1  ; OPT: stored: the ring address, when the slice lies
+        move    y1,b            ; inside the ring, else first + position (ring offset)
+        tst     b
+        bne     SH_AD
+        move    y:(r6+S_WOFF),y1
+SH_AD:
+        move    y:(r6+S_RI),b   ; reverse: wrap below 0
+        tst     b
+        bmi     SH_REV
+        dor     n1,SH_F_END
+        tfr     a,b             ; OPT: wrapped without a branch
+        sub     y0,b
+        tge     b,a
+        tfr     a,b
+        add     y1,b
+        add     x,a     b1,y:(r0)+
+SH_F_END:
+        bra     SH_POS_END
+SH_REV:
+        dor     n1,SH_R_END
+        tfr     a,b             ; OPT: wrapped without a branch
+        add     y0,b
+        tst     a
+        tlt     b,a
+        tfr     a,b
+        add     y1,b
+        add     x,a     b1,y:(r0)+
+SH_R_END:
+SH_POS_END:
+        ; fades
+        move    y:(r6+T_HP),a
+        bsr     TRI
+        move    a1,y:(r6+T_SCR)
+        move    y:(r6+T_HP),a
+        move    y:(r6+T_HS),x0
+        add     x0,a
+        bsr     TRI
+        move    y:(r6+T_SCR),b
+        sub     b,a
+        move    y:(r6+T_N),x0
+        bsr     DIVN
+        move    a1,x1           ; X1 = step, B = start
+        move    y:(r6+T_SCR),b
+        move    y:(r6+T_O),n0
+POSITIONS2:
+        move    #>$000000,r0    ; kind 4 / TEMP_Y
+        nop
+        lua     (r0)+n0,r0
+        move    y:(r6+T_O),n3
+        move    y:(r6+T_AD),a   ; OPT: a slice across the ring's end: its positions
+        tst     a               ; to ring addresses first (base + (offset & mask))
+        bne     SH_ADDR
+        move    r0,r2
+        move    y:(r6+S_RM),y0
+        move    y:(r6+S_RB),y1
+        dor     n1,SH_MASK_END
+        move    y:(r2),a
+        and     y0,a
+        or      y1,a
+        move    a1,y:(r2)+
+SH_MASK_END:
+SH_ADDR:
+ACC_X3:
+        move    #>$000000,r3    ; kind 3 / TEMP_X
+        nop
+        lua     (r3)+n3,r3
+        dor     n1,SH_RD_END    ; OPT: addresses straight from Y, X and Y read together
+        move    y:(r0)+,r5
+        move    b1,y1
+        add     x1,b
+        move    x:(r3),a        y:(r5),y0
+        mac     y1,y0,a
+        move    a,x:(r3)+
+SH_RD_END:
+        rts
+
+; A1 = max(0, 1 - |2 A - 1|) (A: phase, Q23, possibly a step past 0..1).
+TRI:
+        move    #>$400000,x0
+        sub     x0,a
+        abs     a
+        asl     a
+        move    #>$7fffff,b
+        sub     a,b
+        bge     TRI_POS
+        clr     b
+TRI_POS:
+        tfr     b,a
+        rts
+
+; A = A wrapped into 0..1 (Q23; A within -1..2).
+WRAP1:
+        move    #>$800000,x0    ; -1.0
+        tst     a
+        bge     WRAP_HI
+        sub     x0,a            ; + 1
+        rts
+WRAP_HI:
+        move    #>$7fffff,x1
+        cmp     x1,a
+        ble     WRAP_END
+        add     x0,a            ; - 1
+WRAP_END:
+        rts
+
+; S_FL = repeat S_K's level from FADE (64 = 1): over the roll's N repeats (HOLD:
+; 16, then held), right of 64 falling to 1 - amount, left rising from it.
+; amount = |FADE - 64| / 64. Keeps B.
+FADELVL:
+        move    y:(r6+S_NREP),a ; n = N - 1 (HOLD: 15)
+        tst     a
+        bne     FL_N
+        move    #>16,a
+FL_N:
+        sub     #1,a
+        move    #>$7fffff,x1    ; one repeat: no fade
+        tst     a
+        beq     FL_SET0
+        move    a1,x0           ; k / n, at most 1, as Q23
+        move    #>TB_RCP,a
+        add     x0,a
+        move    a1,n4
+        lua     (r4)+n4,r0
+        movem   p:(r0),y0
+        move    y:(r6+S_K),a
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    a1,x0
+        mpy     x0,y0,a
+        asr     a
+        move    a0,a
+        move    #>$7fffff,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    a1,y1           ; y1 = k / n
+        move    y:(r6+P_FADE),a ; amount, Q23, and the side
+        move    #>8192,x0
+        sub     x0,a
+        tst     a
+        bge     FL_OUT
+        neg     a               ; left (fade in): 1 - amount * (1 - k / n)
+        asl     #10,a,a
+        move    a,x0
+        move    #>$7fffff,a
+        sub     y1,a
+        move    a1,y1
+        bra     FL_MUL
+FL_OUT:
+        asl     #10,a,a         ; right (fade out): 1 - amount * k / n
+        move    a,x0
+FL_MUL:
+        mpy     x0,y1,a
+        move    a,x0
+        move    #>$7fffff,a
+        sub     x0,a
+        move    a1,x1
+FL_SET0:
+        move    x1,y:(r6+S_FL)
+        rts
+
+; A1 = A1 / X0 (signed Q23 / integer 1..32), by the table of 1 / n.
+DIVN:
+        move    a1,y1
+        move    #>TB_RCP,a
+        add     x0,a
+        move    a1,n4
+        lua     (r4)+n4,r0
+        movem   p:(r0),x0
+        mpy     x0,y1,a
+        rts
+
+; Set up repeat S_K: length, gate, rate, reverse / skip / detune by chance.
+REPEAT:
+        clr     a
+        move    a,y:(r6+S_T)
+        move    a,y:(r6+S_GAIN)
+        move    a,y:(r6+S_SKIP)
+        move    #>$400000,a     ; the head at phase 1/2 reads the playhead itself
+        move    a,y:(r6+S_PH)
+        clr     a
+        move    y:(r6+S_L),b    ; the slice's length, at least MIN_LK
+        bsr     FADELVL
+REP_LEN:
+        move    #>MIN_LK,x0
+        cmp     x0,b
+        tfr     x0,b    iflt
+        move    b1,y:(r6+S_LK)
+        ; grain G: the largest power of two <= min(LK, 1024); T_GSH = log2 G - 3
+        move    #>1024,a
+        move    #7,r1
+REP_G:
+        cmp     b,a
+        ble     REP_G_OK
+        asr     a
+        move    (r1)-
+        bra     REP_G
+REP_G_OK:
+        move    a1,y:(r6+T_G)
+        move    r1,y:(r6+T_GSH)
+        ; pitch in 1/128 semitones: PTCH / 2 + K * STEP + jitter
+        move    y:(r6+P_STEP),a
+        move    #>8192,x0
+        sub     x0,a
+        move    a1,x0
+        move    #>$186186,y0    ; (setting - 64) * 12/63: +-12 semitones over the turn,
+        mpy     x0,y0,a         ; rounded to whole semitones (in 1/128 semitones)
+        move    #>64,x0
+        add     x0,a
+        and     #>$ffff80,a     ; (floor to a multiple of 128)
+        move    a1,y0
+        move    y:(r6+S_K),a    ; times K, at most 64 (the sum is clamped anyway)
+        move    #>64,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    a1,x0
+        mpy     x0,y0,a
+        asr     a
+        move    a0,a
+        move    a1,y:(r6+T_SCR)
+        move    y:(r6+P_PTCH),a
+        move    #>8192,x0
+        sub     x0,a
+        asr     a
+        move    y:(r6+T_SCR),x0
+        add     x0,a
+        move    a1,y:(r6+T_F)
+        ; FLUX: three chances of up to 1/2 each
+        bsr     RAND            ; detune +-1 semitone
+        abs     a
+        move    y:(r6+P_FLUX),b
+        asr     b
+        cmp     b,a
+        bge     REP_NODET
+        bsr     RAND
+        move    #>$000080,y0
+        tfr     a,b
+        tst     b
+        move    y0,a
+        bge     REP_DETS
+        neg     a
+REP_DETS:
+        move    y:(r6+T_F),x0
+        add     x0,a
+        move    a1,y:(r6+T_F)
+REP_NODET:
+        bsr     RATE            ; X = rate 24.24
+        move    x1,y:(r6+S_RI)
+        move    x0,y:(r6+S_RF)
+        clr     a
+        move    a,y:(r6+S_P)
+        bsr     RAND            ; reverse: from the repeat's end, downwards
+        abs     a
+        move    y:(r6+P_FLUX),b
+        asr     b
+        cmp     b,a
+        bge     REP_FWD
+        move    y:(r6+S_RI),b
+        move    y:(r6+S_RF),b0
+        neg     b
+        move    b1,y:(r6+S_RI)
+        move    b0,y:(r6+S_RF)
+        move    y:(r6+S_LK),a
+        sub     #1,a
+        move    a1,y:(r6+S_P)
+REP_FWD:
+REP_END:
+        ; OPT: the slice's ring address, when it does not straddle the ring's end
+        move    y:(r6+S_WOFF),b
+        move    y:(r6+S_LK),x0
+        add     x0,b
+        move    y:(r6+S_RM),x0
+        clr     a
+        cmp     x0,b
+        bgt     REP_AD
+        move    y:(r6+S_WOFF),a
+        move    y:(r6+S_RB),x0
+        add     x0,a
+REP_AD:
+        move    a1,y:(r6+T_AD)
+        rts
+
+; X = 2^(T_F / 1536) in 24.24 frames per sample (T_F in 1/128 semitones, clamped
+; to +-32 semitones): semitone table and octave shift.
+RATE:
+        move    y:(r6+T_F),a
+        move    #>4095,x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    #>$fff000,x0    ; -4096
+        cmp     x0,a
+        tfr     x0,a    iflt
+        tfr     a,b
+        asr     #7,b,b          ; whole semitones s, -32..31
+        and     #>$7f,a         ; 1/128-semitone steps ...
+        lsl     #16,a           ; ... as a Q23 fraction
+        move    a1,y:(r6+T_F)
+        move    #>72,x0
+        add     x0,b            ; t = s + 72, 8..135
+        move    b1,x1
+        move    #>$0aaaab,y0    ; 1/12, rounded up
+        mpy     x1,y0,a         ; A1 = t / 12, the octave + 6
+        move    a1,y:(r6+T_OCT)
+        move    a1,a
+        asl     #2,a,a
+        move    a1,y1
+        asl     #1,a,a
+        add     y1,a            ; 12 * octave
+        move    x1,b
+        sub     a,b             ; semitone within the octave, 0..11
+        move    b1,n4
+        lua     (r4)+n4,r0
+        movem   p:(r0)+,x0      ; 2^(n/12)/4
+        movem   p:(r0),x1       ; one semitone higher
+        move    x1,b
+        sub     x0,b
+        move    b1,y1
+        move    y:(r6+T_F),y0
+        mpy     y0,y1,b
+        add     x0,b
+        move    #>$010000,x0    ; native step 1.0 (Q16.16)
+        move    b1,y0
+        mpy     x0,y0,a         ; A1:A0 = 2^(n/12) / 4 * 2^40
+        move    y:(r6+T_OCT),x0
+        move    #>20,b
+        sub     x0,b
+        move    b1,x0
+        asr     x0,a,a          ; 24.24 frames/sample
+        move    a1,x1
+        move    a0,x0
+        rts
+
+; A1 = next random value (signed Q23): seed = seed * $19660D + $6EF35F mod 2^24.
+RAND:
+        move    y:(r6+S_SEED),x0
+        move    #>$19660d,y0
+        mpy     x0,y0,a
+        asr     a
+        move    a0,a
+        move    #>$6ef35f,x0
+        add     x0,a
+        move    a1,y:(r6+S_SEED)
+        rts
+
+SILENCE:
+        clr     a
+        rep     #32
+        move    a,y:(r7)+       ; every path writes the whole output block
+        rts
+
+; R4 = the constant tables (linear addressing).
+TBASE:
+TABLE_BASE:
+        move    #>TABLES,r4
+        movec   #>$ffffff,m4
+        rts
+
+; ---- cold code ----
+INIT:
+        movec   #>$ffffff,m6
+        clr     a
+        move    a,y:(r6+S_RB)
+        move    a,y:(r6+S_RM)
+        bsr     RING_RESET
+        move    r1,a            ; a different random sequence on every track
+        move    #>SEED0,x0
+        add     x0,a
+        move    a1,y:(r6+S_SEED)
+        move    r1,a            ; RAM slot: track number mod 4
+        and     #>3,a
+        move    a1,y:(r6+S_SLOT)
+        bsr     IN_INIT         ; OPT2
+        rts
+
+TRIG:
+        movec   #>$ffffff,m6
+        move    y:(r6+S_RB),b
+        tst     b
+        beq     TRIG_EMPTY      ; no ring
+TRIG_INFO:
+        move    x:>$000000,a    ; kind 1 / TRIGGER_INFO
+        move    #>$010000,x0
+        and     x0,a
+        beq     TRIG_LATCH
+        move    y:(r6+S_L),a    ; a repeat: the roll again on the same audio
+        tst     a
+        bne     TRIG_ROLL
+TRIG_LATCH:
+        ; ---- the last min(LEN, FILL) frames ----
+        move    y:(r6+P_LEN),a  ; (setting n = n/4 sixteenths: 2 = 1/32 .. 32 = 1/2)
+        move    y:(r6+S_FILL),x0
+        cmp     x0,a
+        tfr     x0,a    ifgt
+        move    #>MIN_LK,x0
+        cmp     x0,a
+        blt     TRIG_EMPTY
+        move    a1,y:(r6+S_L)
+        move    a1,x0
+        move    y:(r6+S_W),a
+        sub     x0,a
+        move    y:(r6+S_RM),x1
+        and     x1,a
+        move    a1,y:(r6+S_WOFF)
+TRIG_ROLL:
+        ; ---- repeats: OPT2: RPT is an index, 1..16 repeats, 17 = HOLD (0) (the
+        ; machine's 32 value texts no longer allow 17 zones next to INPT); the
+        ; index arrives as setting - 1 ----
+        move    y:(r6+P_RPT),b
+        add     #1,b
+        move    #>17,x0
+        cmp     x0,b
+        blt     TRIG_NREP
+        clr     b
+TRIG_NREP:
+        move    b1,y:(r6+S_NREP)
+        bsr     TBASE
+        clr     a
+        move    a,y:(r6+S_K)
+        move    #>$7fffff,a
+        move    a,y:(r6+S_ENV)
+        bsr     REPEAT
+        move    #>1,a
+        move    a1,y:(r6+S_ACT)
+        rts
+TRIG_EMPTY:
+        clr     a
+        move    a,y:(r6+S_ACT)
+        rts
+
+; ram_ring.inc callbacks: a new or lost ring has no audio and no roll.
+RING_RESET:
+RING_LOST:
+        clr     a
+        move    a,y:(r6+S_W)
+        move    a,y:(r6+S_FILL)
+        move    a,y:(r6+S_ACT)
+        move    a,y:(r6+S_L)
+        rts
+
+        include 'ram_input.inc' ; OPT2
+        include 'tables.inc'
+        endsec

@@ -33,12 +33,12 @@ Otherwise (not analysed yet, or another SMPL) SLIC equal slices.
 """
 from gen_tables import QTHR
 import slicer_model as sm
-from slicer_model import (acc, divq, hi, mpy, s24, M24, P_SMPL, P_SLIC, P_SLNO, P_PLAY, S_BANK,
+from slicer_model import (P_RAND, T_J, play_zone, acc, divq, hi, mpy, s24, M24, P_SMPL, P_SLIC, P_SLNO, P_PLAY, S_BANK,
                           S_SLOT, S_ACT, S_STEP, S_LO, S_HI, S_WIN, S_MIR, S_GI, S_PI, S_GF, S_PF, S_FADE,
                           S_REL, S_PREV, S_GREV, S_CNT, S_ENV, S_GAIN, T_LEN, T_N, T_K, MIN_WIN, GRAN, ONE,
                           UW_SLOTS)
 
-P_THRS = 6
+P_THRS = 6                      # OPT3: RAND in DEC's place: THRS is back at Y+6
 (A_KEY, A_LEN, A_STRIDE, A_POS, A_ENV, A_CNT, A_PPOS, A_PQ, A_PAGE, A_SKIP, A_DONE) = range(53, 64)
 X_XF = 60                      # X: crossfade step at the start of this block
 MAX_ON = 30
@@ -61,9 +61,9 @@ class TrTrack(sm.Track):
         super().__init__(track, time_st=True, bank_id=bank_id)
         self.time_gran = time_gran
 
-    def set_params(self, ptch=64, smpl=1, dec=0, time=0, play=0, thrs=0, slic=64, slno=1):
+    def set_params(self, ptch=64, smpl=1, dec=0, time=0, play=0, thrs=0, slic=64, slno=1, rand=0):
         super().set_params(ptch=ptch, smpl=smpl, dec=dec, time=time, play=play, mode=0, slic=slic,
-                           slno=slno)
+                           slno=slno, rand=rand)
         self.y[P_THRS] = thrs * 128                  # raw14
 
     def init(self, track):
@@ -81,6 +81,41 @@ class TrTrack(sm.Track):
             return 1, y[P_SMPL]
         return 0, y[P_SMPL] - UW_SLOTS
 
+    def select(self, kset):
+        """OPT3 (SLICE_SEL): the window of slice kset (mod n) of a T_LEN-frame sample.
+        No analysis step in the block that does it (TRIG, or a RAND loop pass)."""
+        y = self.y
+        y[A_SKIP] = 1
+        length = y[T_LEN]
+        cap = min(y[P_SLIC], 63)                     # onsets allowed: SLIC - 1
+        if y[P_SMPL] == y[A_KEY] and length == y[A_LEN]:
+            thr = QTHR[max(0, min(127, s24(hi(acc(y[P_THRS]) >> 7))))]
+            ok = []
+            for i in range(y[A_CNT]):
+                w = self.x[2 * i + 1]
+                if (w >> 8) <= thr and (w & 0xFF) < cap:
+                    ok.append(self.x[2 * i])
+            bounds = [0] + ok + [length]
+            n = len(bounds) - 1
+            k = min(kset, 63)
+            while k >= n:
+                k -= n
+            y[T_N], y[T_K] = n, k
+            start, end = bounds[k], bounds[k + 1]
+        else:                                        # not analysed: SLIC equal slices
+            n = cap + 1
+            k = min(kset, 63)
+            while k >= n:
+                k -= n
+            y[T_N], y[T_K] = n, k
+            start = 0 if k == 0 else hi(mpy(length, divq(k, n)))
+            end = length if k + 1 >= n else hi(mpy(length, divq(k + 1, n)))
+        if end - start < MIN_WIN:
+            end = start + MIN_WIN
+        y[S_LO], y[S_HI], y[S_WIN] = start, end, end - start
+        y[S_MIR] = start + end - 1
+        return start
+
     # ---- TRIG ----
     def trig(self, info):
         y = self.y
@@ -96,36 +131,14 @@ class TrTrack(sm.Track):
         y[T_LEN] = length
         if y[P_SMPL] == y[A_KEY] and length != y[A_LEN]:
             y[A_KEY] = NONE                          # the sample changed (new bank): analyse again
-        cap = min(y[P_SLIC], 63)                     # onsets allowed: SLIC - 1
-        if y[P_SMPL] == y[A_KEY]:
-            thr = QTHR[max(0, min(127, s24(hi(acc(y[P_THRS]) >> 7))))]
-            ok = []
-            for i in range(y[A_CNT]):
-                w = self.x[2 * i + 1]
-                if (w >> 8) <= thr and (w & 0xFF) < cap:
-                    ok.append(self.x[2 * i])
-            bounds = [0] + ok + [length]
-            n = len(bounds) - 1
-            k = min(y[P_SLNO], 63)
-            while k >= n:
-                k -= n
-            y[T_N], y[T_K] = n, k
-            start, end = bounds[k], bounds[k + 1]
-        else:                                        # not analysed: SLIC equal slices
-            n = cap + 1
-            k = min(y[P_SLNO], 63)
-            while k >= n:
-                k -= n
-            y[T_N], y[T_K] = n, k
-            start = 0 if k == 0 else hi(mpy(length, divq(k, n)))
-            end = length if k + 1 >= n else hi(mpy(length, divq(k + 1, n)))
-        if end - start < MIN_WIN:
-            end = start + MIN_WIN
-        y[S_LO], y[S_HI], y[S_WIN] = start, end, end - start
-        y[S_MIR] = start + end - 1
+        kset = y[P_SLNO]
+        if y[P_RAND]:                                # OPT3 RAND ON: a random slice at each trig
+            kset = (sm.rng(y) >> 10) & 0x3F
+        y[T_J] = kset
+        start = self.select(kset)
         y[S_GI] = y[S_PI] = start
         y[S_GF] = y[S_PF] = y[S_FADE] = y[S_REL] = 0
-        y[S_PREV] = y[S_GREV] = int(y[P_PLAY] == 1)
+        y[S_PREV] = y[S_GREV] = int(play_zone(y[P_PLAY]) == 2)
         y[S_CNT] = self.gran_len()
         y[S_ENV] = y[S_GAIN] = ONE
         y[S_ACT] = 1

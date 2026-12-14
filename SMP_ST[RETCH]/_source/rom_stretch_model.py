@@ -14,10 +14,10 @@ from gen_tables import DECAY, PITCH, QTR, SPEED
 
 M24 = 0xFFFFFF
 # Y offsets, as the equ list in rom_stretch.asm56k
-(P_PTCH, P_SMPL, P_DEC, P_TIME, P_STRT, P_END, P_GRAN, P_FLUX, S_BANK, S_ACT, S_GI, S_GF, S_PI, S_PF,
+(P_PTCH, P_SMPL, P_LOOP, P_TIME, P_STRT, P_END, P_GRAN, P_FLUX, S_BANK, S_ACT, S_GI, S_GF, S_PI, S_PF,
  S_LO, S_HI, S_WIN, S_STEP, S_CNT, S_GAIN, S_SEED, S_SLOT, S_REV, S_MIR, S_ENV, S_REL, S_FADE, S_OGI,
  S_OGF, T_RGI, T_RGF, T_RQ, T_F, T_OCT, T_VBI, T_VBF, T_RPQ, T_G0, T_G1, T_CO0, T_COS, T_CN0, T_CNS,
- T_K, T_GRAN, T_L64, T_J, T_CTR, T_R2I, T_R2F) = range(1, 51)   # S_BANK (Y+9): combined machine only
+ T_K, T_GRAN, T_L64, T_J, T_CTR, T_R2I, T_R2F, S_GREV, S_OREV) = range(1, 53)   # S_BANK (Y+9): combined machine only
 SEED0 = 0x2A5B3D
 ONE = 0x7FFFFF
 
@@ -65,11 +65,12 @@ class Track:
 
     # ---- converted parameter values (what the firmware puts in Y+1..8) ----
     def set_params(self, ptch=64, smpl=1, dec=127, time=0, strt=0, end=127, gran=64, flux=0,
-                   smpl_min=1):
+                   smpl_min=1, loop=0):
         y = self.y
+        y[P_LOOP] = (0, 64, 100)[loop]               # OPT3: LOOP OFF / FWD / BI (thirds)
         y[P_PTCH] = ptch * 128                       # raw14
         y[P_SMPL] = smpl - smpl_min                  # index
-        y[P_DEC] = dec * 128                         # raw14
+        # OPT2: DEC is gone (dec is accepted and ignored: the level holds, as DEC 127)
         y[P_TIME] = time * 128                       # raw14
         y[P_STRT] = strt << 16                       # unipolar Q23
         y[P_END] = end << 16
@@ -111,7 +112,7 @@ class Track:
         def frame_at(u):
             return length if acc(u) >= acc(0x7F0000) else hi(mpy(length, u))
         start, end = frame_at(y[P_STRT]), frame_at(y[P_END])
-        y[S_REV] = int(end < start)                  # END before STRT: reverse
+        y[S_REV] = y[S_GREV] = y[S_OREV] = int(end < start)   # END before STRT: reverse
         y[S_LO], y[S_HI] = min(start, end), max(start, end)
         y[S_GI] = y[S_PI] = y[S_LO]
         y[S_MIR] = hi(acc(y[S_LO]) + acc(y[S_HI]) - acc(1))
@@ -127,6 +128,7 @@ class Track:
 
     def splice(self):
         y = self.y
+        y[S_OREV], y[S_GREV] = y[S_GREV], y[S_REV]   # OPT3: each grain keeps its direction
         y[S_FADE] = 1
         y[S_OGI], y[S_OGF] = y[S_GI], y[S_GF]
         u = self.rand()
@@ -151,18 +153,18 @@ class Track:
         k1 = hi(mpy(hi(mpy(y[P_FLUX], 0x300000)), u))
         y[S_CNT] = hi(mpy(y[T_GRAN], k1) + acc(y[T_GRAN]) + acc(y[S_CNT]))
 
-    def posgen(self, gi, gf):
+    def posgen(self, gi, gf, rev):
         y = self.y
         a = acc(gi) + gf
         x = acc(y[T_RGI]) + y[T_RGF]
-        if y[S_REV]:
+        if rev:
             a = acc(y[S_MIR]) - a
             x = -x
         out = []
         for _ in range(32):
             out.append(hi(a))
             a += x
-        if y[S_REV]:
+        if rev:
             a = acc(y[S_MIR]) - a
         return out, a
 
@@ -195,14 +197,16 @@ class Track:
         if y[S_REL]:
             y[S_REL] += 1
         elif acc(y[S_PI]) >= acc(y[S_HI]):
-            y[S_REL] = 1
+            lz = y[P_LOOP]                           # OPT3: LOOP
+            if lz < 43:
+                y[S_REL] = 1
+            else:
+                y[S_PI] = hi(acc(y[S_PI]) - acc(y[S_WIN]))
+                y[S_CNT] = 0
+                if lz >= 86:
+                    y[S_REV] ^= 1
         # level
-        d = max(0, min(127, s24(hi(acc(y[P_DEC]) >> 7))))
-        mul = DECAY[d]
-        env = y[S_ENV] if mul == ONE else hi(mpy(y[S_ENV], mul))
-        y[S_ENV] = env
-        if acc(env) < acc(0x40):
-            y[S_ACT] = 0
+        env = y[S_ENV]                               # OPT2: no DEC, held
         y[T_G1] = hi(mpy(env, QTR[y[S_REL]]))
         y[T_G0] = y[S_GAIN]
         y[S_GAIN] = y[T_G1]
@@ -223,7 +227,7 @@ class Track:
             y[T_CNS] = hi((acc(g1) - acc(g0)) >> 5)
         out = [0] * 32
         if fading:
-            pos, a = self.posgen(y[S_OGI], y[S_OGF])
+            pos, a = self.posgen(y[S_OGI], y[S_OGF], y[S_OREV])
             y[S_OGI], y[S_OGF] = hi(a), lo(a)
             pcm = read(self.bank, y[S_SLOT], pos, 32)
             if pcm is None:
@@ -233,7 +237,7 @@ class Track:
             for k in range(32):
                 out[k] = lim(mpy(pcm[k], hi(b)))
                 b += acc(y[T_COS])
-        pos, a = self.posgen(y[S_GI], y[S_GF])
+        pos, a = self.posgen(y[S_GI], y[S_GF], y[S_GREV])
         y[S_GI], y[S_GF] = hi(a), lo(a)
         b = acc(y[S_PI]) + y[S_PF] + acc(y[T_VBI]) + y[T_VBF]
         y[S_PI], y[S_PF] = hi(b), lo(b)

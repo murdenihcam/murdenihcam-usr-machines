@@ -219,18 +219,18 @@
     }
 
     var tw = el("div", "tracks-wrap");
-    tw.appendChild(el("h4", "sub", "Tracks"));
+    tw.appendChild(el("h4", "sub", "DSP"));
     var ram = m.category === "RAM";
-    tw.appendChild(el("p", "tracks-cap", ram ? txt("ramTracksCaption") : txt("tracksCaption")));
-    var tr = el("dl", "tracks");
-    [["MKII", ram ? "4" : m.tracks.mk2], ["MKI", ram ? "2" : m.tracks.mk1]].forEach(function (r) {
+    tw.appendChild(el("p", "tracks-cap", txt("tracksCaption")));
+    var tr = el("dl", "tracks tracks-3");
+    [["MKII", m.tracks.mk2], ["MKI", m.tracks.mk1], ["MKI SRAM", m.tracks.sram]].forEach(function (r) {
       var d = el("div");
       d.appendChild(el("dt", null, r[0]));
-      d.appendChild(el("dd", null, r[1] + (ram ? " per pattern" : " tracks")));
+      d.appendChild(el("dd", null, r[1] + "%"));
       tr.appendChild(d);
     });
     tw.appendChild(tr);
-    if (ram && txt("ramDspLine")) tw.appendChild(el("p", "tracks-cap", txt("ramDspLine").replace("{mk2}", m.tracks.mk2).replace("{mk1}", m.tracks.mk1)));
+    if (ram) tw.appendChild(el("p", "tracks-cap", txt("ramTracksCaption")));
     c.appendChild(tw);
 
     c.appendChild(el("h4", "sub", m.variants.length > 1 ? "Versions by sample bank" : "Download"));
@@ -323,6 +323,15 @@
       h.id = s.id + "-h";
       sec.appendChild(h);
       sec.appendChild(el("p", "section-sub", txt(s.sub)));
+      var how = s.id === "ram" ? (window.SITE_TEXT || {}).ramHowSteps : null;
+      if (how && how.length) {
+        var hb = el("div", "aware howto");
+        hb.appendChild(el("h4", null, txt("ramHowTitle")));
+        var ol = el("ol");
+        how.forEach(function (t) { var li = el("li"); li.innerHTML = t; ol.appendChild(li); });
+        hb.appendChild(ol);
+        sec.appendChild(hb);
+      }
       var grid = el("div", "grid");
       list.forEach(function (m) { grid.appendChild(card(m)); });
       sec.appendChild(grid);

@@ -3,7 +3,7 @@
   "display_name": "ROM+E12 STRETCH",
   "category": "SMP",
   "short_label": "ST",
-  "machine_version": "0.7",
+  "machine_version": "0.8",
   "params": [
     {
       "name": "PTCH",
@@ -105,10 +105,28 @@
       ]
     },
     {
-      "name": "DEC",
-      "default": 127,
-      "transform": "raw14",
-      "control": "continuous"
+      "name": "LOOP",
+      "default": 0,
+      "min": 0,
+      "max": 127,
+      "transform": "index",
+      "value_text": [
+        {
+          "min": 0,
+          "max": 42,
+          "text": "OFF"
+        },
+        {
+          "min": 43,
+          "max": 85,
+          "text": "FWD"
+        },
+        {
+          "min": 86,
+          "max": 127,
+          "text": "BI"
+        }
+      ]
     },
     {
       "name": "TIME",
@@ -140,7 +158,7 @@
     }
   ],
   "program": {
-    "y_workset_words": 51,
+    "y_workset_words": 53,
     "relocations": [
       "TABLE_BASE"
     ],
@@ -167,6 +185,6 @@
       }
     ]
   },
-  "max_track_cycles": 4764,
-  "description": "UW ROM and internal (E12) sample player with a lo-fi splice time-stretch, same engine as SMP-ST: SMPL 1..48 are UW ROM slots, E1..E21 the internal samples; TIME slows the playback (0 normal, 42 half, 127 frozen) at unchanged pitch, PTCH +-32 semitones, DEC decay (127 = none), GRAN grain length, FLUX random jitter; END before STRT plays in reverse"
+  "max_track_cycles": 3500,
+  "description": "Sample player for UW ROM (SMPL 1..48) and internal E12 (E1..E21) samples with a lo-fi splice time-stretch: TIME slows the playback (0 normal, 42 half, 127 frozen) at unchanged pitch, PTCH +-32 semitones, GRAN grain length, FLUX random jitter; END before STRT plays in reverse. LOOP OFF fades out at END, FWD jumps back to STRT, BI turns round at both ends. No decay: shape the level with the track envelope."
 }

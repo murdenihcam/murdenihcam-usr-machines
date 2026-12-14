@@ -60,7 +60,7 @@ OB_COUNTED:
         move    x0,b
         asl     #5,b,b          ; 32 n
         move    #>63,y0
-        move    y:(r6+P_SLNO),a
+        move    y:(r6+T_SN),a   ; OPT3: the slice setting (SLICE_SEL)
         cmp     y0,a
         tfr     y0,a    ifgt
         dor     #6,OB_MOD       ; k = SLNO mod n: take off 32n, 16n, .. n where they fit

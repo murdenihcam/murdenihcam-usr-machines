@@ -15,10 +15,11 @@ from gen_tables import DECAY, EXPC, FADE8, LOGC, NOISE, PITCH, QTR, SEED_MODES, 
 
 M24 = 0xFFFFFF
 # Y offsets, as the equ list in slicer_engine.inc
-(P_PTCH, P_SMPL, P_DEC, P_TIME, P_PLAY, P_MODE, P_SLIC, P_SLNO, S_BANK, S_ACT, S_GI, S_GF, S_PI, S_PF,
+(P_PTCH, P_SMPL, P_RAND, P_TIME, P_PLAY, P_MODE, P_SLIC, P_SLNO, S_BANK, S_ACT, S_GI, S_GF, S_PI, S_PF,
  S_LO, S_HI, S_WIN, S_STEP, S_CNT, S_GAIN, S_SLOT, S_PREV, S_GREV, S_OREV, S_MIR, S_ENV, S_FADE, S_OGI,
  S_OGF, T_RGI, T_RGF, T_RQ, T_R2I, T_R2F, T_VBI, T_VBF, T_RPQ, T_F, T_SH, T_M, T_G0, T_G1, T_CO0, T_COS,
- T_CN0, T_CNS, T_J, T_CTR, T_W, T_TZ, S_REL, T_W1) = range(1, 53)
+ T_CN0, T_CNS, T_J, T_CTR, T_W, T_TZ, S_REL, S_SEED) = range(1, 53)
+T_W1 = T_CTR                    # OPT3: PLAY ONCE end point (scratch)
 T_LEN, T_N, T_K, T_MODE = T_G0, T_G1, T_CO0, T_COS      # TRIG scratch
 T_PK, T_PK1, T_PN, T_DEPTH = T_CN0, T_CNS, T_J, T_CTR
 ONE = 0x7FFFFF
@@ -28,6 +29,18 @@ MIN_WIN = 64
 GRAN = 1494                    # SMP-ST's grain length at GRAN 64: 300 + 4776 / 4
 L64 = GRAN * 64
 MAX_MODE = 127
+
+
+def play_zone(v):
+    """OPT3: PLAY in quarters of the knob: 0 ONCE, 1 FWD, 2 REV, 3 BI."""
+    return 0 if v < 32 else 1 if v < 64 else 2 if v < 96 else 3
+
+
+def rng(y):
+    """OPT3 RNG: S_SEED = S_SEED * $19660D + $6EF35F mod 2^24; returns it, signed."""
+    low = (mpy(y[S_SEED], 0x19660D) >> 1) & M24
+    y[S_SEED] = (s24(low) + 0x6EF35F) & M24
+    return s24(y[S_SEED])
 
 
 def s24(v):
@@ -74,13 +87,16 @@ class Track:
         self.init(track)
 
     # ---- converted parameter values (what the firmware puts in Y+1..8) ----
-    def set_params(self, ptch=64, smpl=1, dec=0, time=0, mode=0, play=0, slic=8, slno=1):
+    def set_params(self, ptch=64, smpl=1, dec=0, time=0, mode=0, play=0, slic=8, slno=1, rand=0):
         y = self.y
+        y[P_RAND] = 1 if rand else 0                 # OPT3: RAND switch, 0 OFF / 1 ON
         y[P_PTCH] = ptch * 128                       # raw14
         y[P_SMPL] = smpl - 1                         # index, min 1
-        y[P_DEC] = dec * 128                         # raw14
+        # OPT2: DEC is gone (dec accepted, ignored: loops forever at full level, as DEC 127)
         y[P_TIME] = time * 128                       # raw14
-        y[P_PLAY] = play                             # index, min 0
+        # OPT3: PLAY ONCE / FWD / REV / BI in quarters; play 0/1/2 = FWD/REV/BI as
+        # before, and dec 0 (the old play-once setting) selects ONCE
+        y[P_PLAY] = 3 if dec == 0 else (35, 67, 99)[play]
         y[P_MODE] = mode                             # index, min 0
         y[P_SLIC] = slic - 1                         # index, min 1
         y[P_SLNO] = slno - 1                         # index, min 1
@@ -89,6 +105,7 @@ class Track:
         y = self.y
         for i in (S_ACT, S_GAIN, S_CNT, S_FADE, S_REL):
             y[i] = 0
+        y[S_SEED] = (track + 0x2A5B3D) & M24         # OPT3: RAND's random sequence
 
     def seedsum(self, mode, k, n):
         """Perlin seed prefix sums P[k], P[k+1], P[n] (SEEDSUM)."""
@@ -154,8 +171,8 @@ class Track:
         y[S_LO], y[S_HI], y[S_WIN] = start, end, end - start
         y[S_MIR] = start + end - 1
         y[S_GI] = y[S_PI] = start
-        y[S_GF] = y[S_PF] = y[S_FADE] = y[S_REL] = 0
-        y[S_PREV] = y[S_GREV] = int(y[P_PLAY] == 1)
+        y[S_GF] = y[S_PF] = y[S_FADE] = 0
+        y[S_PREV] = y[S_GREV] = int(play_zone(y[P_PLAY]) == 2)
         y[S_CNT] = GRAN
         y[S_ENV] = y[S_GAIN] = ONE
         y[S_ACT] = 1
@@ -191,10 +208,10 @@ class Track:
         y[T_RPQ] = hi(vb << 12)
         b = (r << 7) + (r << 5)
         lead = hi(b)                                 # 160 samples of grain travel
-        lead1 = hi(b << 1)                           # 320, for the DEC 0 end fade
+        lead1 = hi(b << 1)                           # 320, for the PLAY ONCE end fade
         half = y[S_WIN] >> 1
         y[T_W] = y[S_HI] - min(lead, half)           # loop point: the crossfade ends at hi
-        y[T_W1] = y[S_HI] - min(lead1, half)         # DEC 0: the fade ends about a block before hi
+        y[T_W1] = y[S_HI] - min(lead1, half)         # ONCE: the fade ends about a block before hi
 
     def gran_len(self):
         """Grain length in output samples: 1494, or from GRANT by TIME (SMP-TG)."""
@@ -245,14 +262,9 @@ class Track:
         if not fading:                               # rates hold through crossfades
             self.rates()
         # level
-        d = max(0, min(127, s24(hi(acc(y[P_DEC]) >> 7))))
-        mul = DECAY[d]
-        env = y[S_ENV] if mul == ONE else hi(mpy(y[S_ENV], mul))
-        y[S_ENV] = env
-        if acc(env) < acc(ENV_OFF):
-            y[S_ACT] = 0
+        env = y[S_ENV]                               # OPT2: no DEC, held
         g = env
-        if y[S_REL]:                                 # DEC 0 end fade
+        if y[S_REL]:                                 # PLAY ONCE end fade
             g = hi(mpy(env, FADE8[y[S_REL]]))
             y[S_REL] += 1
             if y[S_REL] >= 9:
@@ -309,7 +321,7 @@ class Track:
         # grain itself reaches the loop point.
         if y[S_REL]:
             return out
-        if acc(y[P_DEC]) < acc(128):                 # DEC 0: play once, fade out from W1
+        if play_zone(y[P_PLAY]) == 0:                # ONCE: play once, fade out from W1
             if acc(y[S_PI]) >= acc(y[T_W1]):
                 y[S_REL] = 1
                 return out
@@ -318,10 +330,10 @@ class Track:
             if acc(p) >= acc(y[T_W]):
                 p = y[S_LO]
             y[S_PI] = p
-            play = y[P_PLAY]
-            if play == 0:
+            play = play_zone(y[P_PLAY])
+            if play == 1:
                 y[S_PREV] = 0
-            elif play == 1:
+            elif play == 2:
                 y[S_PREV] = 1
             else:
                 y[S_PREV] ^= 1

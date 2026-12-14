@@ -1,0 +1,3 @@
+﻿rom_e12_copy.mds (1753 program words; certified cycles: MKI=4859, MKII=4550, MKI SRAM=4576)
+exit=0
+rom_e12_copy.syx (U08)

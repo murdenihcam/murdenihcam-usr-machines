@@ -33,7 +33,7 @@ import slicer_model as model                      # noqa: E402
 TOOLS = Path(os.environ.get("DSP56300_TOOLS", r"C:\DSP56300Tools\clas"))
 SIM = TOOLS.parent / "sim" / "sim56300.exe"
 WORK = HERE / "sim"
-BASE = 0x400                     # program base in internal P memory
+BASE = 0x300                     # program base in internal P memory (OPT3: was $400; the program now reaches the stubs at P:$E00)
 R6, R7 = 0x100, 0x200            # track memory and output buffer
 REAL = {9: 0xE00, 10: 0xE40}     # service stand-ins (see stubs.asm56k)
 FAST = {9: 0xEC0, 10: 0xED0}

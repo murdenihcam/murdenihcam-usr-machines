@@ -22,27 +22,25 @@ Controls (all three machines)
   PTCH  pitch, half a semitone per step: -64..+63 = -32..+31.5 semitones;
         independent of TIME
   SMPL  sample (picked when the note is triggered)
-  DEC   decay: 0 short .. 126 long (60 dB in 0.03..30 s); 127 = no decay
+  LOOP  OFF fades out at END, FWD jumps back to STRT, BI turns round at both
+        ends (three steps spread across the knob)
   TIME  slows the playback, pitch unchanged: 0 normal, 42 half speed,
         64 about 0.3x, 96 about 0.09x, 127 frozen
   STRT  start point; END end point (END before STRT plays in reverse)
   GRAN  grain length, 300..5000 samples
   FLUX  random grain position and length (0..0.75)
 
-Tracks / CPU (v0.7, MDS 1.1 certified, MDX 2.0C)
--------------------------------------------------
-  Certified worst case per track (MKII / MKI / MKI with program in SRAM):
-    SMP-ST  4,764 / 5,198 / 4,792 cycles
-    SMP-SR  4,769 / 5,198 / 4,794 cycles
-    SMP-S2  4,766 / 5,198 / 4,794 cycles
-  With the machine on every track (the kit shares 16 x 3,000 cycles on MKII,
-  16 x 3,073 on MKI), all three versions run on about:
-    MKII      10 tracks
-    MKI        9 tracks
-    MKI SRAM  10 tracks
-  Lighter machines on other tracks leave room for more; the firmware does the
-  actual budgeting. v0.7 is the v0.6 program unchanged (same sound), packed
-  with its certified cycle counts.
+  There's no decay knob: the track's amp envelope shapes the level (full decay by default).
+
+CPU
+---
+CPU (v0.8, MDS 1.1 certification, MDX 2.0C): worst case per track, as a share of
+the whole DSP (16 x 3,000 cycles on MKII, 16 x 3,073 on MKI):
+          MKII             MKI              MKI SRAM
+  SMP-ST  9.8% (4,724)     10.4% (5,096)    9.5% (4,690)
+  SMP-SR  9.9% (4,729)     10.3% (5,059)    9.5% (4,692)
+  SMP-S2  9.8% (4,726)     10.4% (5,099)    9.5% (4,692)
+The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
 
 _source
 -------
@@ -51,5 +49,5 @@ Everything needed to rebuild and re-test: the shared engine
 the tables generator, build.cmd, the bit-exact Python model and the
 simulator tests. Build one machine from that folder in a cmd window with
 DSP56300_TOOLS and MDS_REPO set:  .\build.cmd rom_stretch 1
-The v0.7 packages were made with mds-tools' mds_pack.py --certify (github.com/jmamma/mds-tools)
+The v0.8 packages were made with mds-tools' mds_pack.py --certify (github.com/jmamma/mds-tools)
 from the .cld that build.cmd assembles.

@@ -156,6 +156,7 @@ code { font-family: var(--mono); font-size: 1.15em; }
 .tracks-wrap .sub { margin: 4px 0 0; }
 .tracks-cap { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.tracks-3 { grid-template-columns: 1fr 1fr 1fr; }
 .tracks div { border: 1px solid var(--line); background: rgba(255,255,255,0.35); padding: 5px 8px; }
 .tracks dt { font: 400 11px/1 var(--pixel); margin-bottom: 3px; }
 .tracks dd { margin: 0; font: 18px/1 var(--mono); }
@@ -203,3 +204,7 @@ code { font-family: var(--mono); font-size: 1.15em; }
 @media (min-width: 900px) {
   .install ol li { white-space: nowrap; }
 }
+
+/* How to use the RAM machines */
+.howto { margin: 0 0 16px; }
+.howto ol { margin: 6px 0 0; padding-left: 20px; }

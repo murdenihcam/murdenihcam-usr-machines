@@ -18,7 +18,7 @@ import gen_tables as T
 
 M24 = 0xFFFFFF
 ONE = 0x7FFFFF
-(P_PTCH, P_SMPL, P_DEC, P_DENS, P_SEEK, P_SCAN, P_GRAN, P_SPRY, S_BANK, S_SLOT, S_ACT, S_LEN, S_STEP,
+(P_PTCH, P_SMPL, P_SHPE, P_DENS, P_SEEK, P_SCAN, P_GRAN, P_SPRY, S_BANK, S_SLOT, S_ACT, S_LEN, S_STEP,
  S_SEED, S_ENV, S_OFFI, S_OFFF, S_CNT, S_MASK, S_PROC, S_HP) = range(1, 22)
 H_ACC = 40
 V_TD, V_NB, V_W, V_SH, V_G, V_BITS, V_PI, V_PF = range(8)
@@ -72,11 +72,13 @@ class Track:
         self.bank_id = bank
         self.init(track)
 
-    def set_params(self, ptch=64, smpl=1, dec=127, dens=64, seek=0, scan=64, gran=64, spry=0, smpl_min=1):
+    def set_params(self, ptch=64, smpl=1, dec=127, dens=64, seek=0, scan=64, gran=64, spry=0, smpl_min=1,
+                   shpe=0):
         y = self.y
+        y[P_SHPE] = round(shpe * 128)                # OPT3: raw14
         y[P_PTCH] = round(ptch * 128)                # raw14 (fractions = modulation)
         y[P_SMPL] = smpl - smpl_min                  # index
-        y[P_DEC] = round(dec * 128)
+        # OPT2: DEC is gone (dec is accepted and ignored: the level holds, as DEC 127)
         y[P_DENS] = round(dens * 128)
         y[P_SEEK] = round(seek * 65536)              # unipolar Q23
         y[P_SCAN] = round(scan * 128)
@@ -199,8 +201,14 @@ class Track:
         t = min(played, left)
         if left == 0:
             self.free(r, tier)
-        xx = lim(acc(t) << x[r + V_SH])               # min(1, t / fade): the limiter clips
-        return lim(mpy(xx, self.mg))                  # linear fade
+        xx = lim(acc(t) << (x[r + V_SH] + self.y[34]))  # min(1, t / fade); OPT3 SHPE: shorter fades
+        m = self.y[35]
+        if m:                                         # OPT3 SHPE: towards smoothstep
+            x0 = hi(mpy(hi(acc(0x7FFFFF) - acc(xx)), xx))
+            y0 = hi((acc(xx) - acc(0x400000)) << 1)
+            x0 = hi(mpy(x0, y0))
+            xx = lim(acc(xx) + mpy(x0, m))
+        return lim(mpy(xx, self.mg))
 
     def buffer(self, first, read, out):
         """Slots first, first + 1 (first = 0 or 2)."""
@@ -258,11 +266,12 @@ class Track:
             return [0] * 32
         self.rates()
         # level
-        mul = T.DECAY[knob(y[P_DEC])]
-        env = y[S_ENV] if mul == ONE else hi(mpy(y[S_ENV], mul))
-        y[S_ENV] = env
-        if acc(env) < acc(ENV_OFF):
-            y[S_ACT] = 0
+        env = y[S_ENV]                               # OPT2: no DEC, held
+        s = s24(hi(acc(y[P_SHPE]) >> 7))              # OPT3 SHPE
+        if s >= 64:
+            y[34], y[35] = (s - 64) >> 4, 0x7FFFFF
+        else:
+            y[34], y[35] = 0, (s << 17) & M24
         self.di = knob(y[P_DENS])
         self.mg = hi(mpy(env, T.NORM[self.di]))
         # grains

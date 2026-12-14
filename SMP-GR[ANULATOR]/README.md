@@ -9,13 +9,13 @@ An experimental granulator machine for the Elektron Machinedrum, compatible with
 
 **PTCH (pitch):** Playback pitch of the grains, in half-semitone steps. 64 is the original pitch, and the full range is ±32 semitones. Pitch modulation (LFO) also moves in half-semitone steps. Pitch doesn’t change scan speed or grain length.
 
-**SMPL (sample):** Which sample to granulate. It’s read when the track is triggered. NOTE: this means when looping the sample on full DEC, changing SMPL will not change the sound until triggered again.
+**SMPL (sample):** Which sample to granulate. It’s read when the track is triggered, so a new SMPL won't sound until the track is triggered again.
 
 - SMP-GR: UW ROM slots 1–48, then the E12 samples E1–E21.
 - SMP-GM: UW ROM slots 1–48.
 - SMP-G2: E12 samples 1–21.
 
-**DEC (decay):** Overall amplitude decay. The time to fade out ranges from about 30 ms to 30 s, and 127 holds the sound forever. The default is 64, about 1 second. Grains continue for as long as the sound lasts and loop back around again. This behavior is great with longer samples and loops.
+**SHPE (shape):** The grains' fade shape. 0: linear fades over about the first and last quarter of each grain. 64: smooth (S-curve) fades. Above 64 the fades get shorter and harder, up to 127.
 
 **DENS (density):** Number of grains playing at once, on average, from 0.5 (sparse, with gaps) to 3. Up to about DENS 49, grains play one at a time at full quality (44.1 kHz). Above that, they overlap at half rate (22 kHz), up to 3 at a time at maximum. Volume is adjusted so busier settings don’t get louder.
 
@@ -23,8 +23,10 @@ An experimental granulator machine for the Elektron Machinedrum, compatible with
 
 **SCAN:** Moves the grain position through the sample over time. At 64, the position is locked. Higher values scan forward and lower values scan in reverse, up to about 2× normal speed. Small turns away from 64 give very slow, fine movement. At the end of the sample, the position wraps around to the other end.
 
-**GRAN (grain size):** Length of each grain, from about 3 ms to 740 ms; 64 is about 46 ms. Each grain fades in and out linearly over roughly its first and last quarter.
+**GRAN (grain size):** Length of each grain, from about 3 ms to 740 ms; 64 is about 46 ms. SHPE sets how each grain fades in and out.
 
 **SPRY (spray):** Random variation in where each grain starts, around the SEEK/SCAN position. It reaches the whole sample at maximum. Above 64, grains also have a growing chance of playing backwards, up to 50% at 127.
 
-**TRACKS / CPU (v0.6):** certified with the MDS 1.1 certifier (MDX 2.0C). Measured worst case per track, the same for SMP-GR, SMP-GM and SMP-G2: MKII 5,298 cycles, MKI 5,962 (5,255 with the program in SRAM). All 16 tracks need 3,000 (MKII) / 3,073 (MKI) or less, so with a granulator on every track plan on about **9 tracks on an MKII** and **8 on an MKI** (about 9 with the program in SRAM). Lighter machines on the other tracks leave room for more. These counts are estimates from the certified figures; the firmware does the actual budgeting.
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
+
+**CPU (v0.7):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 11.3%**, **MKI 12.4%**, **MKI with the program in SRAM 10.9%** (the same for SMP-GR, SMP-GM and SMP-G2). The firmware adds up every track in the kit and won't load a machine that takes it over 100%.

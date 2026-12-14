@@ -24,13 +24,15 @@ To install my *ROM and E12* machines or the ROM-only versions, you’ll need a M
 
 # **machine descriptions:**
 
-1. SMP-SL[ICE] 
+1. SMP-SL[ICE]
 2. SMP-ST[RETCH]
 3. SMP-GR[ANULATOR]
-4. NFX-MO[DULATOR]
-5. RAM-GR[ANULAR]
-6. RAM-PS [PITCH SHIFT]
-7. RAM-ST[RETCH]
+4. SMP-CO[PY]
+5. NFX-MO[DULATOR]
+6. RAM-GR[ANULAR]
+7. RAM-P[ITCH] S[HIFTER]
+8. RAM-ST[RETCH]
+9. RAM-B[EAT] R[EPEAT]
 
 ## 1. SMP-SL[ICE]
 
@@ -41,7 +43,7 @@ To install my *ROM and E12* machines or the ROM-only versions, you’ll need a M
 <img width="96" height="72" alt="e12_slicer_web" src="https://github.com/user-attachments/assets/9a3e152f-50c7-4b00-a4ab-5e46c36da409" />
 
 **what it is**
-A transient-detecting sample slicer and looper for the Machinedrum, compatible with the [X.20 firmware](https://github.com/jmamma/MDX) . This is most fun with longer samples but you can also get interesting textural results with shorter ones. the magic comes with plocking the SLNO parameter (slice number!) Not sure how useful this is on just E12. I have a version somewhere that does things like equal and random slices, let me know if you want that.
+A transient-detecting sample slicer and looper for the Machinedrum, compatible with the [X.20 firmware](https://github.com/jmamma/MDX) . This is most fun with longer samples but you can also get interesting textural results with shorter ones. the magic comes with plocking the SLNO parameter (slice number!) Not sure how useful this is on just E12.
 There are 3 versions:
 -SMP-SL - all banks (UW only)
 -SMP-SM - just rom (UW only)
@@ -52,21 +54,23 @@ There are 3 versions:
 
 **SMPL** - Which sample: 1–48 are the UW ROM slots, E1–E21 the internal samples. Takes effect at the next trig.
 
-**DEC -** 0: plays the slice once at full level. 1–126: decay from about 0.03 s to 30 s, with the slice looping in the PLAY direction while it’s audible. 127: no decay, loops forever.
+**RAND** - OFF: SLNO picks the slice. ON: every trig plays a random one of the slices.
 
-**TIME** - 0: normal playback. Above 0, slows the slice down without changing pitch, using a timestretching algorithm. 42: half speed. After 50% turn, grain sizes get smaller127: frozen in place (infinite repeat). DEC at 0 means no amp envelope on the time, decay at higher levels, there is.
+**TIME** - 0: normal playback. Above 0, slows the slice down without changing pitch, using a timestretching algorithm. 42: half speed. After 50% turn, grain sizes get smaller. 127: frozen in place (infinite repeat).
 
- - **NOTE:** Infinite decay continues when changing to a new pattern. This can be stopped when the same track receives a new trig. Note as well that until a new trig comes in the new pattern, the repeating sound from the previous pattern will take on the LEV of the new track (keeping them the same will not cause any level changes when switching patterns).
+ - **NOTE:** A looping slice (FWD, REV, BI) continues when changing to a new pattern. This can be stopped when the same track receives a new trig. Note as well that until a new trig comes in the new pattern, the repeating sound from the previous pattern will take on the LEV of the new track (keeping them the same will not cause any level changes when switching patterns).
 
-**PLAY** - Direction of playback. FWD: forwards. REV: backwards. BI: turns round at each end of the slice. When DEC loops, it’s checked at every loop, so you can change it while a slice is held.
+**PLAY** - four steps spread across the knob. ONCE (default): plays the slice once and fades out at its end. FWD: loops forwards. REV: loops backwards. BI: turns round at each end of the slice. It's checked at every loop, so you can change it while a slice is held.
 
 **THRS** - Threshold for transient slicing to occur. higher means fewer slices made.
 
 **SLIC** - Number of slices across the whole sample. Takes effect at the next trig.
 
-**SLNO** - Which slice plays. Values above SLIC wrap round (for example SLNO 10 with 8 slices plays slice 2). Takes effect at the next trig
+**SLNO** - Which slice plays when RAND is OFF. Values above SLIC wrap round (for example SLNO 10 with 8 slices plays slice 2). Takes effect at the next trig.
 
-**TRACKS / CPU (v0.6):** certified with the MDS 1.1 certifier (MDX 2.0C). Measured worst case per track: SMP-SL MKII 6,043 cycles, MKI 6,769 (6,057 with the program in SRAM); SMP-SM 6,043 / 6,740 / 6,042; SMP-SN 6,024 / 6,713 / 6,029. All 16 tracks need 3,000 (MKII) / 3,073 (MKI) or less, so with a slicer on every track plan on about **7 tracks on an MKII** and **7 on an MKI** (about 8 with the program in SRAM), for all three versions. Lighter machines on the other tracks leave room for more. These counts are estimates from the certified figures; the firmware does the actual budgeting.
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
+
+**CPU (v0.7):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 12.4%**, **MKI 13.5%**, **MKI with the program in SRAM 12.1%** (SMP-SL; SMP-SM 12.4% / 13.4% / 12.1%; SMP-SN 12.4% / 13.4% / 12.1%). The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
 
 ---
 
@@ -81,12 +85,12 @@ There are 3 versions:
 **what it is**
 A custom sample timestretching machine for the Elektron Machinedrum, compatible with the [X.20 firmware](https://github.com/jmamma/MDX). I wanted to make an homage to the Ableton texture warp mode: that gritty, Akai S950 kind of timestretch sound. This machine is focused on the textural exploration of slowing down the sample and altering the grain size and flux (jitter of grains). There are **3 versions depending on compatibility and/or your preferred use case:** one that addresses samples in UW ROM and E12 (SMP-ST), one for just the UW ROM (SMP-SR), and one that just looks at *internal* E12 samples (SMP-S2, compatible with all models).
 
-**NOTE:** Infinite decay/timestretch continues when changing to a new pattern. This can be stopped when the same track receives a new trig. Note as well that until a new trig comes in the new pattern, the repeating sound from the previous pattern will take on the LEV of the new track (keeping them the same will not cause any level changes when switching patterns).
+**NOTE:** A looping or frozen sound continues when changing to a new pattern. This can be stopped when the same track receives a new trig. Note as well that until a new trig comes in the new pattern, the repeating sound from the previous pattern will take on the LEV of the new track (keeping them the same will not cause any level changes when switching patterns).
 
 **parameters**
-Here you get a SMPL knob for selecting the respective sample slot to address (plockable of course) -- another side benefit of this is you don't have to dig thru ROM/E12 to find your sample, a DECay, the TIME knob, which starts at no stretch and increases to infinite freeeeeeeeeeze. GRAN and FLUX are designed to work like ableton's texture warp, and unlike in Ableton, we can actually modulate these params!!! have fun sssttrrreeeetttttccccchhhhiiiiiiiiiiiinnnnnggggggggg
+Here you get a SMPL knob for selecting the respective sample slot to address (plockable of course) -- another side benefit of this is you don't have to dig thru ROM/E12 to find your sample, a LOOP knob (OFF fades out at END, FWD jumps back to STRT, BI turns round at both ends; three steps spread across the knob), the TIME knob, which starts at no stretch and increases to infinite freeeeeeeeeze, and STRT/END for the window (END before STRT plays it in reverse). GRAN and FLUX are designed to work like ableton's texture warp, and unlike in Ableton, we can actually modulate these params!!! There's no decay knob: the track's amp envelope shapes the level (full decay by default). have fun sssttrrreeeetttttccccchhhhiiiiiiiiiiiinnnnnggggggggg
 
-**TRACKS / CPU (v0.7):** certified with the MDS 1.1 certifier (MDX 2.0C). Measured worst case per track: SMP-ST MKII 4,764 cycles, MKI 5,198 (4,792 with the program in SRAM); SMP-SR 4,769 / 5,198 / 4,794; SMP-S2 4,766 / 5,198 / 4,794. All 16 tracks need 3,000 (MKII) / 3,073 (MKI) or less, so with a stretcher on every track plan on about **10 tracks on an MKII** and **9 on an MKI** (about 10 with the program in SRAM), for all three versions. Lighter machines on the other tracks leave room for more. These counts are estimates from the certified figures; the firmware does the actual budgeting.
+**CPU (v0.8):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 9.8%**, **MKI 10.4%**, **MKI with the program in SRAM 9.5%** (SMP-ST; SMP-SR 9.9% / 10.3% / 9.5%; SMP-S2 9.8% / 10.4% / 9.5%). The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
 
 ---
 
@@ -107,15 +111,14 @@ An experimental granulator machine for the Elektron Machinedrum, compatible with
 
 **PTCH (pitch):** Playback pitch of the grains, in half-semitone steps. 64 is the original pitch, and the full range is ±32 semitones. Pitch modulation (LFO) also moves in half-semitone steps. Pitch doesn’t change scan speed or grain length.
 
-**SMPL (sample):** Which sample to granulate. It’s read when the track is triggered. NOTE: this means when looping the sample on full DEC, changing SMPL will not change the sound until triggered again.
+**SMPL (sample):** Which sample to granulate. It’s read when the track is triggered, so a new SMPL won't sound until the track is triggered again.
 
 - SMP-GR: UW ROM slots 1–48, then the E12 samples E1–E21.
 - SMP-GM: UW ROM slots 1–48.
 - SMP-G2: E12 samples 1–21.
 
-**DEC (decay):** Overall amplitude decay. The time to fade out ranges from about 30 ms to 30 s, and 127 holds the sound forever. The default is 64, about 1 second. Grains continue for as long as the sound lasts and loop back around again. This behavior is great with longer samples and loops.
+**SHPE (shape):** The grains' fade shape. 0: linear fades over about the first and last quarter of each grain. 64: smooth (S-curve) fades. Above 64 the fades get shorter and harder, up to 127.
 
- - **NOTE:** Infinite decay continues when changing to a new pattern. This can be stopped when the same track receives a new trig. Note as well that until a new trig comes in the new pattern, the repeating sound from the previous pattern will take on the LEV of the new track (keeping them the same will not cause any level changes when switching patterns).
 
 **DENS (density):** Number of grains playing at once, on average, from 0.5 (sparse, with gaps) to 3. Up to about DENS 49, grains play one at a time at full quality (44.1 kHz). Above that, they overlap at half rate (22 kHz), up to 3 at a time at maximum. Volume is adjusted so busier settings don’t get louder.
 
@@ -123,14 +126,43 @@ An experimental granulator machine for the Elektron Machinedrum, compatible with
 
 **SCAN:** Moves the grain position through the sample over time. At 64, the position is locked. Higher values scan forward and lower values scan in reverse, up to about 2× normal speed. Small turns away from 64 give very slow, fine movement. At the end of the sample, the position wraps around to the other end.
 
-**GRAN (grain size):** Length of each grain, from about 3 ms to 740 ms; 64 is about 46 ms. Each grain fades in and out linearly over roughly its first and last quarter.
+**GRAN (grain size):** Length of each grain, from about 3 ms to 740 ms; 64 is about 46 ms. SHPE sets how each grain fades in and out.
 
 **SPRY (spray):** Random variation in where each grain starts, around the SEEK/SCAN position. It reaches the whole sample at maximum. Above 64, grains also have a growing chance of playing backwards, up to 50% at 127.
 
-**TRACKS / CPU (v0.6):** certified with the MDS 1.1 certifier (MDX 2.0C). Measured worst case per track, the same for SMP-GR, SMP-GM and SMP-G2: MKII 5,298 cycles, MKI 5,962 (5,255 with the program in SRAM). All 16 tracks need 3,000 (MKII) / 3,073 (MKI) or less, so with a granulator on every track plan on about **9 tracks on an MKII** and **8 on an MKI** (about 9 with the program in SRAM). Lighter machines on the other tracks leave room for more. These counts are estimates from the certified figures; the firmware does the actual budgeting.
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
+
+**CPU (v0.7):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 11.3%**, **MKI 12.4%**, **MKI with the program in SRAM 10.9%** (the same for SMP-GR, SMP-GM and SMP-G2). The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
 
 ---
-## 4. NFX-MO[DULATOR]
+## 4. SMP-CO[PY]
+
+<img width="96" height="72" alt="SMP-CO_web" src="SMP-CO%5BPY%5D/SMP-CO_web.png" />
+
+**what it is**
+A sampler that plays three copies of one window of a sample at once, each at its own speed, for UW ROM samples 1–48 and the internal E1–E21 (UW only). Inspired by the [Copy Machine](https://ricola.gumroad.com/l/oiAby) Max for Live instrument. I would highly recommend picking up the .amxd if you do any percussion work in Ableton, it is a classic imo.
+
+**parameters**\
+**PTCH** - pitch of the original, ±32 semitones.
+
+**SMPL** - which sample: 1–48 are the UW ROM slots, E1–E21 the internal samples. Read at the trig.
+
+**MODE** - how the copies' speeds are set, five steps spread across the knob: DEV1 and DEV2 (random speed deviations, DEV2 wider), HARM (harmonic series), SUBH (subharmonic series, backwards), EXPO (exponential pitches).
+
+**RNGE** - range of the mode.
+
+**STRT / END** - the window; END before STRT plays everything backwards.
+
+**LOOP** - four steps spread across the knob: OFF (each copy plays once), FWD, REV, BI.
+
+**RAND** - at each trig: random start/end points, small speed differences and the chance of a reversed copy, for copies 1 and 2.
+
+The copies play at 22 kHz, interpolated up.
+
+**CPU (v0.4):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 9.5%**, **MKI 9.9%**, **MKI with the program in SRAM 9.3%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
+
+---
+## 5. NFX-MO[DULATOR]
 
 <img width="431.5" height="196" alt="nfx-mo" src="https://github.com/user-attachments/assets/40ac44f0-23ee-4f05-8573-e42ddc7eb9a7" />\
 
@@ -142,7 +174,7 @@ A multi-mode modulation effect, covering flanger, chorus, pitch and frequency sh
 **NOTE:** switching MODE does a short fade (about 1.5 ms out, 1.5 ms in) instead of jumping, so there’s a brief dip rather than a glitch. No trig is needed. A ringing feedback tail carries over into the new mode, but switching into a short delay (e.g. FLNG with low DLAY) can cut it off.
 
 **parameters**
-**MODE** - Toggles between 5 modes:
+**MODE** - five modes, spread evenly across the knob:
 
 - **SPIN:** pitch-shifting delay. Feedback introduces spiral to the repeats. I love this one.
 - **FLNG:** flanger
@@ -164,78 +196,82 @@ A multi-mode modulation effect, covering flanger, chorus, pitch and frequency sh
 
 **NBAL -** Input blend. Fully right = only the track just before, fully left = only two tracks before, centre = both. An empty neighbour track is ignored, so it can’t leak noise into the effect.
 
-**TRACKS / CPU (v0.11):** certified with the MDS 1.1 certifier (MDX 2.0C). Measured worst case per track: MKII 4,381 cycles, MKI 5,942 (5,220 with the program in SRAM). All 16 tracks need 3,000 (MKII) / 3,073 (MKI) or less, so with NFX-MO on every track plan on about **10 tracks on an MKII** and **8 on an MKI** (about 9 with the program in SRAM). Lighter machines on the other tracks leave room for more. These counts are estimates from the certified figures; the firmware does the actual budgeting.
+**CPU (v0.12):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 9.1%**, **MKI 12.1%**, **MKI with the program in SRAM 10.7%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%.
 
 ---
-## 5. RAM-GR[ANULATOR]
+## 6. RAM-GR[ANULAR]
 
 <img width="96" height="72" alt="RAM-GR_web" src="RAM%20MACHINES%20%5BNEW%21%5D/RAM-GR%5BANULATOR%5D/RAM-GR_web.png" />
 
 **what it is**
-Granulation of live audio — can be a granular delay or a player of held RAM audio. By default it is a granular delay (LIVE): the grains read just behind the recording, so the cloud follows the music. Turn SCAN up from 0 and a trig freezes the buffer instead, with up to 3 grains playing it.
+Granulation of live audio — can be a granular delay or a player of held RAM audio. INPT picks what it records. By default it is a granular delay (LIVE): the grains read just behind the recording, so the cloud follows the music. Turn SCAN up from 0 and a trig freezes the buffer instead, with up to 3 grains playing it.
 
 **parameters**\
 **PTCH** - grain pitch, ±32 semitones.
 
-**MODE** - REC records all the time; HOLD stops recording and keeps the buffer.
+**INPT** - what it records, nine steps spread across the knob: ALL (default: the main output plus inputs A and B), MAIN (the main output), INAB (inputs A and B), IN-A, IN-B, NFX1 (the track to the left), NFX2 (the two tracks to the left), NFX3 (three), NFX4 (all four tracks to the left).
 
-**DEC** - fade after a trig, 127 = none.
+**MODE** - REC records all the time; HOLD stops recording, and a trig then freezes the whole slot.
 
-**DENS** - grain overlap, 0.5 to 3 (up to 3 grains).
+**DENS** - grain overlap, 0.5 to 3 (up to 3 grains). Above about 49 the grains run at 22 kHz, as on SMP-GR.
 
 **SEEK** - where the playhead starts in the frozen buffer; in LIVE, how far behind the recording the grains read.
 
 **SCAN** - 0 = LIVE (default). Above 0: playhead speed through the frozen buffer, -2x to +2x, 64 = still.
 
-**GRAN** - grain length, 3-116 ms.
+**GRAN** - grain length, 3 ms to 0.74 s.
 
-**SPRY** - random grain position and reverse chance.
+**SPRY** - random grain start, spreading over the whole buffer at 127. Above 64 some grains also play reversed (up to half).
 
-**NOTE:** the slot is used as two halves: a trig freezes one and recording moves to the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes what was recorded before the hold.
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
 
-**TRACKS / CPU (v0.3):** MKII 4,454 cycles, MKI 4,912 (4,148 with the program in SRAM): **10 tracks on an MKII**, **10 on an MKI** (11 with SRAM). RAM slots are the real limit, though: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+**NOTE:** the slot is used as two halves: a trig freezes one (all of its history, up to about 0.7 s) and recording moves on in the other, so every trig freezes fresh audio; retrig repeats keep the frozen audio. In HOLD a trig freezes the whole slot (about 1.4 s). The grains use SMP-GR's window shape and laws, so the knobs behave as on SMP-GR.
+
+**CPU (v0.6):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 10.5%**, **MKI 11.8%**, **MKI with the program in SRAM 9.7%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%. RAM slots set the other limit: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
 
 ---
-## 6. RAM-P[ITCH] S[HIFTER]
+## 7. RAM-P[ITCH] S[HIFTER]
 
 <img width="96" height="72" alt="RAM-PS_web" src="RAM%20MACHINES%20%5BNEW%21%5D/RAM-P%5BITCH%5D%20S%5BHIFTER%5D/RAM-PS_web.png" />
 
 **what it is**
-A two-voice pitch shifter. Its own output is part of the main output it records, so the shifted sound comes back and is shifted again: a spiral whose depth follows the track's level, on top of FB.
+A two-voice pitch shifter that records all the time; INPT picks what it records. With INPT on ALL or MAIN its own output is part of what it records, so the shifted sound comes back and is shifted again: a spiral whose depth follows the track's level, on top of FB.
 
 **parameters**\
 **PTCH** - voice 1, ±24 semitones (default an octave up).
 
 **PTC2** - voice 2 likewise; 64 = off.
 
-**ENTI** - a pitch swoop fired by trigs, up to ±12 semitones, settling in about 0.5 s; 64 = off.
+**INPT** - what it records, nine steps spread across the knob: ALL (default: the main output plus inputs A and B), MAIN (the main output), INAB (inputs A and B), IN-A, IN-B, NFX1 (the track to the left), NFX2 (the two tracks to the left), NFX3 (three), NFX4 (all four tracks to the left).
 
 **FB** - the shifted sound back into the buffer (shimmer).
 
 **DLAY** - predelay, up to 200 ms.
 
-**MODE** - REC records all the time; HOLD stops recording, so the last window keeps playing (a pitched freeze).
+**ENTI** - a pitch swoop fired by trigs, up to ±12 semitones, settling in about 0.5 s; 64 = off.
 
 **WIN** - window, 12 ms (smooth, buzzy) to 370 ms (smeared, grainy).
 
 **SCAT** - each read head lands up to a window further back at random when it jumps: grainy, scattered shifts.
 
-**TRACKS / CPU (v0.2):** MKII 5,232 cycles, MKI 5,507 (4,890 with the program in SRAM): **9 tracks on an MKII**, **8 on an MKI** (10 with SRAM). RAM slots are the real limit, though: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+There's no decay knob: the track's amp envelope shapes the level.
+
+**CPU (v0.3):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 10.4%**, **MKI 10.8%**, **MKI with the program in SRAM 9.4%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%. RAM slots set the other limit: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
 
 ---
-## 7. RAM-ST[RETCH]
+## 8. RAM-ST[RETCH]
 
 <img width="96" height="72" alt="RAM-ST_web" src="RAM%20MACHINES%20%5BNEW%21%5D/RAM-ST%5BRETCH%5D/RAM-ST_web.png" />
 
 **what it is**
-The SMP-ST splice time-stretch on recorded audio: a trig plays the buffer through PTCH/DEC/TIME/STRT/END/GRAN/FLUX as on SMP-ST.
+The SMP-ST splice time-stretch on recorded audio: INPT picks what it records, and a trig plays the buffer through PTCH/TIME/STRT/END/GRAN/FLUX as on SMP-ST.
 
 **parameters**\
 **PTCH** - ±32 semitones, half a semitone per step.
 
-**MODE** - 3 steps. Left REC (default): records all the time. Centre HOLD: stops recording and keeps the buffer. Right MREC: records with RAM-ST's own output muted (no spillover).
+**INPT** - what it records, nine steps spread across the knob: ALL (default: the main output plus inputs A and B), MAIN (the main output), INAB (inputs A and B), IN-A, IN-B, NFX1 (the track to the left), NFX2 (the two tracks to the left), NFX3 (three), NFX4 (all four tracks to the left).
 
-**DEC** - decay, 127 = hold.
+**MODE** - 3 steps. Left REC (default): records all the time. Centre HOLD: stops recording and keeps the buffer. Right MREC: records with RAM-ST's own output muted (no spillover when INPT is ALL or MAIN).
 
 **TIME** - playhead speed: 0 normal, 42 half, 127 frozen (pitch unchanged).
 
@@ -245,6 +281,43 @@ The SMP-ST splice time-stretch on recorded audio: a trig plays the buffer throug
 
 **FLUX** - random grain position/length jitter.
 
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
+
 **NOTE:** HOLD plays the whole buffer; REC plays the newest half, so a slowed take has time before new recording reaches it. Retrig repeats replay the same take; other trigs take a new one.
 
-**TRACKS / CPU (v0.4):** MKII 3,362 cycles, MKI 3,919 (3,158 with the program in SRAM): up to **14 tracks on an MKII**, **12 on an MKI** (15 with SRAM). RAM slots are the real limit, though: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+**NOTE:** by default, a trig latches the effect on. If you want more momentary responses (recommended to try this), shorten the decay on the X.20 envelope (FUNC+LFO → ROUTING).
+
+**CPU (v0.5):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 6.8%**, **MKI 7.9%**, **MKI with the program in SRAM 5.9%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%. RAM slots set the other limit: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+
+---
+## 9. RAM-B[EAT] R[EPEAT]
+
+<img width="96" height="72" alt="RAM-BR_web" src="RAM%20MACHINES%20%5BNEW%21%5D/RAM-B%5BEAT%5D%20R%5BEPEAT%5D/RAM-BR_web.png" />
+
+**what it is**
+A beat repeat on live audio. It records the INPT source all the time into the first free RAM slot; a trig grabs the last LEN of audio and repeats it RPT times.
+
+**parameters**\
+**PTCH** - pitch of the repeats, ±32 semitones (half-semitone steps); the slice keeps its rhythm.
+
+**INPT** - what it records, nine steps spread across the knob: ALL (default: the main output plus inputs A and B), MAIN (the main output), INAB (inputs A and B), IN-A, IN-B, NFX1 (the track to the left), NFX2 (the two tracks to the left), NFX3 (three), NFX4 (all four tracks to the left).
+
+**LEN** - the slice a trig grabs, by tempo: 1/32, 1/16, 16D, 1/8, 1/8D, 1/4, 1/4D, 1/2 ('-' between them = in-between lengths).
+
+**RPT** - repeats per trig, 1 to 16; HOLD (the top) repeats until the next trig.
+
+**FADE** - 64 none; right: the repeats fade out over the roll; left: they fade in.
+
+**STEP** - each repeat steps by whole semitones, −12..+12.
+
+**GATE** - how much of each repeat sounds (127 = all).
+
+**FLUX** - chance per repeat of a reversed repeat and of ±1 semitone.
+
+There's no decay knob: the track's amp envelope shapes the level (full decay by default, so you can shape it down).
+
+**NOTE:** retrigs restart the roll on the same slice. A long HOLD roll pauses recording so it never overwrites the slice it plays. A new slot is cleared first: a short silence after assignment or a sample-bank load.
+
+**CPU (v0.5):** worst case per track from the MDS 1.1 certification (MDX 2.0C), as a share of the whole DSP: **MKII 10.7%**, **MKI 11.6%**, **MKI with the program in SRAM 9.9%**. The firmware adds up every track in the kit and won't load a machine that takes it over 100%. RAM slots set the other limit: only 4 RAM machines can play per pattern on an MKII (R1–R4) and 2 on an MKI (R1–R2), shared with RAM-R and the other RAM machines.
+
+---

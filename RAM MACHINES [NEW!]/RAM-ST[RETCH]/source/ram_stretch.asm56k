@@ -43,9 +43,13 @@
 ; 62 take length (frames)  63 unused.
 
 P_PTCH  equ 1
-P_MODE  equ 2
-P_DEC   equ 3
+P_INPT  equ 2                   ; OPT2: the recorded source (ram_input.inc); DEC is gone
+P_MODE  equ 3                   ; raw14 bipolar: 63 REC, 64 HOLD, 65 MREC
 P_TIME  equ 4
+S_IP    equ 0                   ; OPT2: X+0, the input ring position (ram_input.inc)
+IP_IN_X equ 1
+S_LA    equ 1                   ; OPT3: X+1/2, the last lent memory (ram_ring.inc refit skip)
+S_LW    equ 2
 P_STRT  equ 5
 P_END   equ 6
 P_GRAN  equ 7
@@ -98,9 +102,9 @@ S_CLR   equ 53
 S_W     equ 54
 S_FILL  equ 55
 S_SINCE equ 56
-S_D     equ 57
-S_PH    equ 58
-S_LP    equ 59
+T_PGI   equ 57                  ; OPT: POSGEN scratch (these words were unused)
+T_PGF   equ 58
+T_PGX   equ 59
 S_WOFF  equ 60
 S_CAP   equ 61
 S_LEN   equ 62
@@ -139,6 +143,7 @@ INIT:
         move    r1,a            ; RAM slot: track number mod 4
         and     #>3,a
         move    a1,y:(r6+S_SLOT)
+        bsr     IN_INIT         ; OPT2
         rts
 
 TRIG:
@@ -245,6 +250,7 @@ FRAME_AT:
 
 RENDER:
         movec   #>$ffffff,m6
+        bsr     IN_TICK         ; OPT2: the input ring position moves on every block
         include 'ram_ring.inc'
 
 RING_RESET:
@@ -264,35 +270,25 @@ RING_READY:
         bsr     IS_HOLD
         beq     R_PLAY
 
-        ; ---- capture the main output, mono, into temporary X ----
-MAIN_POS:
-        move    x:>$000000,a    ; kind 1 / main-output position: this block's 32 pairs
-MAIN_RING:
-        move    #>$000000,x0    ; kind 1 / the 256-word main-output ring
-        sub     x0,a            ; the block's offset in the ring (as MAIN REC)
-        and     #>$ff,a
-        add     x0,a
-        move    a1,r5
-INPUT_X:
-        move    #>$000000,r3    ; kind 3 / TEMP_X
-        dor     #32,R_MONO_END
-        move    x:(r5)+,a
-        move    x:(r5)+,x0
-        add     x0,a
-        asr     a               ; (left + right) / 2
-        move    a,x:(r3)+
+        ; ---- capture the INPT source, mono, straight into the ring (OPT2:
+        ; ram_input.inc; the write offset steps by 32 in a ring of 2^n >= 2^14
+        ; words, so a block never wraps) ----
+        move    y:(r6+S_RB),b
+        move    y:(r6+S_W),y0
+        add     y0,b
+        move    b1,r1
+        bsr     CAPTURE
 R_MONO_END:
         move    #>32,a
-R_STORE:
-        bsr     RING_WRITE
+        move    a1,y:(r6+T_SCR)
+        bsr     RW_DONE
         bra     R_PLAY
 
 ; Append A1 frames (1..32) from temporary X at the write offset, wrapping at
 ; the ring's end; advance the write offset, FILL and SINCE (both at most CAP).
 RING_WRITE:
         move    a1,y:(r6+T_SCR)
-RW_X:
-        move    #>$000000,r3    ; kind 3 / TEMP_X
+        move    #>$000000,r3    ; (unused: the capture writes the ring itself)
         move    y:(r6+S_RM),a
         add     #1,a
         move    y:(r6+S_W),x0
@@ -445,32 +441,9 @@ R_REL_STEP:
         move    a1,y:(r6+S_REL)
 R_REL_DONE:
 
-        ; ---- level: decay envelope times the end fade ----
-        move    y:(r6+P_DEC),a
-        asr     #7,a,a
-        move    #>127,x0
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        move    #0,x0
-        cmp     x0,a
-        tfr     x0,a    iflt
-        move    #>TB_DECAY,x0
-        add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        move    y:(r6+S_ENV),x0
-        mpy     x0,y0,a         ; envelope at the end of this block ...
-        move    #>$7fffff,x1
-        move    y0,b
-        cmp     x1,b
-        tfr     x0,a    ifeq    ; ... held exactly at DEC 127
-        move    a1,y:(r6+S_ENV)
-        move    #>ENV_OFF,x1
-        cmp     x1,a
-        bge     R_ENV_OK
-        clr     b               ; decayed away: this is the last block
-        move    b,y:(r6+S_ACT)
+        ; ---- level: the envelope (held where TRIG set it: OPT2, no DEC; the
+        ; track's envelope shapes the level) times the end fade ----
+        move    y:(r6+S_ENV),a
 R_ENV_OK:
         move    a1,x0
         move    y:(r6+S_REL),a
@@ -593,11 +566,12 @@ R_DONE:
         rts
 PCM_ADD:
         move    b1,y1
-        dor     #32,PCM_ADD_END
+        dor     #32,PCM_ADD_END ; OPT: reordered, no interlocks
         move    x:(r0)+,x0      y:(r7),a
+        add     x1,b
         mac     x0,y1,a
-        add     x1,b    a,y:(r7)+
         move    b1,y1
+        move    a,y:(r7)+
 PCM_ADD_END:
         move    y:(r6+S_FADE),a
         move    #>1,x0
@@ -791,12 +765,7 @@ POSITIONS:
         bne     POSGEN_REV
         move    y:(r6+S_WOFF),b
         add     b,a
-        dor     #32,POSGEN_END
-        tfr     a,b
-        and     y1,b
-        or      y0,b
-        add     x,a     b1,y:(r0)+
-POSGEN_END:
+        bsr     PG_LOOP         ; OPT
         move    y:(r6+S_WOFF),b
         sub     b,a
         rts
@@ -805,12 +774,11 @@ POSGEN_REV:
         sub     a,b
         move    y:(r6+S_WOFF),a
         add     b,a
-        dor     #32,POSGEN_REV_END
-        tfr     a,b
-        and     y1,b
-        or      y0,b
-        sub     x,a     b1,y:(r0)+
-POSGEN_REV_END:
+        clr     b               ; OPT: downwards = steps of minus the rate
+        sub     x,b
+        move    b1,x1
+        move    b0,x0
+        bsr     PG_LOOP
         move    y:(r6+S_WOFF),b
         sub     b,a
         move    y:(r6+S_MIR),b
@@ -818,18 +786,88 @@ POSGEN_REV_END:
         tfr     b,a
         rts
 
+; OPT: 32 ring addresses (base | (A & mask)) to temporary Y (R0) from A (ring
+; offset, 24.24) in steps of X; A advanced by 32 X on return. Reads inside the
+; ring (the common case) take its address plus a 24.24 count, two at a time.
+PG_LOOP:
+        move    x1,b
+        move    x0,b0
+        asl     #5,b,b          ; 32 steps
+        add     a,b             ; the next position, as the loop would leave it
+        move    b1,y:(r6+T_PGI)
+        move    b0,y:(r6+T_PGF)
+        sub     a,b             ; 32 steps
+        move    a0,y:(r6+T_PGX)
+        and     y1,a
+        move    a1,a            ; the ring offset
+        add     a,b             ; offset + 32 steps inside 0 .. mask: no wrap
+        tst     b
+        blt     PG_SLOW
+        cmp     y1,b
+        bge     PG_SLOW
+        or      y0,a
+        move    y:(r6+T_PGX),a0 ; the first position's address . fraction
+        move    x1,b
+        move    x0,b0
+        asl     b
+        move    b1,y1
+        move    b0,y0           ; Y = two steps
+        tfr     a,b
+        add     x,b
+        dor     #16,PG_FAST_END
+        add     y,a     a1,y:(r0)+
+        add     y,b     b1,y:(r0)+
+PG_FAST_END:
+        bra     PG_DONE
+PG_SLOW:
+        move    x1,b            ; across the end: the same two at a time, each
+        move    x0,b0           ; kept in the ring part (address & mask | base:
+        asl     b               ; the fraction and the steps are unchanged)
+        move    b1,y:(r6+T_R2I)
+        move    b0,y:(r6+T_R2F)  ; two steps
+        move    y:(r6+T_PGX),a0 ; offset . fraction
+        or      y0,a
+        tfr     a,b
+        add     x,b
+        and     y1,b
+        or      y0,b
+        move    y:(r6+T_R2I),x1
+        move    y:(r6+T_R2F),x0
+        dor     #16,PG_DONE
+        add     x,a     a1,y:(r0)+
+        add     x,b     b1,y:(r0)+
+        and     y1,a
+        and     y1,b
+        or      y0,a
+        or      y0,b
+PG_DONE:
+        move    y:(r6+T_PGI),a
+        move    y:(r6+T_PGF),a0
+        rts
+
 ; Read the 32 ring addresses in temporary Y into temporary X.
+; OPT: two address registers in turn, each loaded two reads ahead (no interlocks).
 RREAD:
 RREAD_Y:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
 RREAD_X:
         move    #>$000000,r3    ; kind 3 / TEMP_X
-        dor     #32,RREAD_END
         move    y:(r0)+,r2
+        move    y:(r0)+,r1
+        dor     #15,RREAD_END
         move    y:(r2),x0
+        move    y:(r0)+,r2
+        move    x0,x:(r3)+
+        move    y:(r1),x0
+        move    y:(r0)+,r1
         move    x0,x:(r3)+
 RREAD_END:
+        move    y:(r2),x0
+        move    x0,x:(r3)+
+        move    y:(r1),x0
+        move    x0,x:(r3)+
         rts
 
+        include 'ram_input.inc' ; OPT2
         include 'tables.inc'
         endsec

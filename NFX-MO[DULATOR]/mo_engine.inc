@@ -323,7 +323,10 @@ FB_ADDR:
         clr     b
         tst     a
         tlt     b,a                     ; g = max(g, 0)
-        move    y:(r6+P_MODE),x0
+        move    y:(r6+P_MODE),x0 ; OPT2: MODE in fifths of the knob: floor(5 v / 128)
+        move    #>$050000,y0
+        mpy     x0,y0,b
+        move    b1,x0
         move    y:(r6+S_AM),b
         cmp     x0,b
         tfr     a,b
@@ -1512,8 +1515,10 @@ RESET:
         move    a,y:(r6+S_SP)
         move    a,y:(r6+S_CP)
         move    a,y:(r6+S_FG)           ; the wet fades in
-        move    y:(r6+P_MODE),x0
-        move    x0,y:(r6+S_AM)
+        move    y:(r6+P_MODE),x0 ; OPT2: MODE in fifths of the knob
+        move    #>$050000,y0
+        mpy     x0,y0,b
+        move    b1,y:(r6+S_AM)
         lua     (r6+H_T),r0
         rep     #14
         move    a,y:(r0)+               ; the all-pass histories

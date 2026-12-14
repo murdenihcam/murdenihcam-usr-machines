@@ -29,12 +29,14 @@
 ; phase  18 random seed  19 swoop envelope  20.. scratch  37..40 the four heads'
 ; scatter offsets (frames).
 
+; OPT2: MODE (REC / HOLD) is gone, recording never stops; INPT (ram_input.inc)
+; right of PTC2, ENTI moves to MODE's place.
 P_PTCH  equ 1
 P_PTC2  equ 2
-P_ENTI  equ 3
+P_INPT  equ 3
 P_FB    equ 4
 P_DLAY  equ 5
-P_MODE  equ 6
+P_ENTI  equ 6
 P_WIN   equ 7
 P_SCAT  equ 8
 S_SLOT  equ 9
@@ -69,6 +71,13 @@ S_O1A   equ 37
 S_O1B   equ 38
 S_O2A   equ 39
 S_O2B   equ 40
+T_R2I   equ 41                  ; OPT: twice the voice's rate (24.24) and
+T_R2F   equ 42                  ; its frames in a block, plus one
+T_R32   equ 43
+T_FRX   equ 44                  ; OPT: scratch
+S_IP    equ 45                  ; OPT2: the input ring position (ram_input.inc)
+S_LA    equ 46                  ; OPT3: the last lent memory (ram_ring.inc refit skip)
+S_LW    equ 47
 
 D_MIN   equ 192                 ; nearest read distance: ahead of a 4x head over a block
 EE_DEC  equ $7f5c29             ; swoop envelope per block (0.995: about 0.15 s)
@@ -80,16 +89,9 @@ MARGIN  equ 2048
         section RAM_PSHIFT
 RENDER:
         movec   #>$ffffff,m6
+        bsr     IN_TICK         ; OPT2: the input ring position moves on every block
         include 'ram_ring.inc'
 RING_READY:
-MAIN_POS:
-        move    x:>$000000,a    ; kind 1 / main-output position: this block's 32 pairs
-MAIN_RING:
-        move    #>$000000,x0    ; kind 1 / the 256-word main-output ring
-        sub     x0,a            ; the block's offset in the ring (as MAIN REC)
-        and     #>$ff,a
-        add     x0,a
-        move    a1,y:(r6+T_MP)
         bsr     TBASE
         ; ---- window, read distance, write-head speed (REC 1, HOLD 0) ----
         move    y:(r6+P_WIN),a
@@ -118,11 +120,7 @@ MAIN_RING:
         move    y:(r6+S_W),a
         sub     x0,a
         move    a1,y:(r6+T_VD)
-        move    #>$100000,a     ; 1.0 in Q4.20 ...
-        move    y:(r6+P_MODE),b
-        tst     b
-        beq     R_DV
-        clr     a               ; ... or 0 in HOLD
+        move    #>$100000,a     ; 1.0 in Q4.20 (OPT2: always recording)
 R_DV:
         move    a1,y:(r6+T_DV)
         ; ---- the swoop: offset (ENTI - 64) * 3/16 semitones (in 1/128) times its envelope ----
@@ -183,34 +181,33 @@ R_AMP:
         move    y:(r6+T_OB),x0
         move    x0,y:(r6+S_O2B)
 R_OUT:
-        ; ---- to the output; temporary X keeps it for the feedback ----
-ACC_X2:
-        move    #>$000000,r3    ; kind 3 / TEMP_X
-        dor     #32,R_OUT_END
-        move    x:(r3)+,a
-        move    a,y:(r7)+
-R_OUT_END:
-        ; ---- REC: the main output plus FB times the shifted sound into the ring ----
-        move    y:(r6+P_MODE),a
-        tst     a
-        bne     R_DONE
-        move    y:(r6+T_MP),r5
-        move    y:(r6+S_RB),a   ; the write offset steps by 32 in a ring of 2^n >= 2^14:
-        move    y:(r6+S_W),x0   ; a block never wraps
-        add     x0,a
-        move    a1,r1
-        move    y:(r6+P_FB),x0  ; FB 127 = gain 0.71 (90 / 127 of the full scale)
-        move    #>$5ab688,y0
-        mpy     x0,y0,a
-        move    a1,y0
-ACC_X3:
-        move    #>$000000,r3    ; kind 3 / TEMP_X
+        ; OPT2: the output is written after recording, so that INPT NFX4 still
+        ; reads the track four back in this track's output buffer
+        ; ---- REC: the INPT source plus FB times the shifted sound into the ring ----
+        bsr     IN_ZONE         ; OPT2
+        cmp     #1,a
+        beq     R_REC_MAIN
+        ; any other source: CAPTURE into temporary Y, then mixed with FB below
+CAP_Y:
+        move    #>$000000,r1    ; kind 4 / TEMP_Y
+        bsr     CAPTURE
+CAP_Y2:
+        move    #>$000000,r4    ; kind 4 / TEMP_Y
+        bsr     R_REC_SET
+        dor     #32,R_WR_END_S
+        move    x:(r3)+,x1      y:(r4)+,a
+        mac     x1,y0,a
+        move    a,y:(r1)+
+R_WR_END_S:
+        bra     R_WR_END
+R_REC_MAIN:
+        bsr     CP_MAINPTR      ; MAIN: as before, (left + right) / 2 and FB in one go
+        bsr     R_REC_SET
         dor     #32,R_WR_END
         move    x:(r5)+,a       ; (left + right) / 2
         move    x:(r5)+,x0
         add     x0,a
-        asr     a
-        move    x:(r3)+,x1
+        asr     a       x:(r3)+,x1
         mac     x1,y0,a
         move    a,y:(r1)+
 R_WR_END:
@@ -227,6 +224,29 @@ R_WR_END:
         tfr     x1,a    ifgt
         move    a1,y:(r6+S_FILL)
 R_DONE:
+        ; ---- to the output; temporary X keeps it for the feedback ----
+ACC_X2:
+        move    #>$000000,r3    ; kind 3 / TEMP_X
+        move    x:(r3)+,a       ; OPT: one instruction a word
+        rep     #31
+        move    x:(r3)+,a       a,y:(r7)+
+        move    a,y:(r7)+
+R_OUT_END:
+        rts
+
+; OPT2: R1 = the ring address to write, Y0 = the FB gain, R3 = temporary X (the
+; shifted sound). Uses A, X0.
+R_REC_SET:
+        move    y:(r6+S_RB),a   ; the write offset steps by 32 in a ring of 2^n >= 2^14:
+        move    y:(r6+S_W),x0   ; a block never wraps
+        add     x0,a
+        move    a1,r1
+        move    y:(r6+P_FB),x0  ; FB 127 = gain 0.71 (90 / 127 of the full scale)
+        move    #>$5ab688,y0
+        mpy     x0,y0,a
+        move    a1,y0
+ACC_X3:
+        move    #>$000000,r3    ; kind 3 / TEMP_X
         rts
 
 ; One voice: A1 = its pitch setting (raw14), B1 = its phase (Q23, 0..1).
@@ -244,6 +264,14 @@ VOICE:
         bsr     RATE            ; X = rate, 24.24
         move    x1,y:(r6+T_RI)
         move    x0,y:(r6+T_RF)
+        move    x1,a            ; OPT: for HEAD's position loop
+        move    x0,a0
+        asl     a
+        move    a1,y:(r6+T_R2I)
+        move    a0,y:(r6+T_R2F)
+        asl     #4,a,a
+        add     #1,a
+        move    a1,y:(r6+T_R32)
         ; phase step per block = (write-head speed - rate) * 32 / W, as Q23
         move    x1,a
         move    x0,a0
@@ -348,11 +376,45 @@ HEAD:
         move    y:(r6+S_RB),y0
 POSITIONS2:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
-        dor     #32,HD_POS_END
-        tfr     a,b
+        ; OPT: unless the 32 reads cross the ring's end, the positions are the
+        ; ring address plus a 24.24 count, stored two at a time
+        move    a0,y:(r6+T_FRX)
+        and     y1,a
+        move    a1,b            ; ring offset ...
+        move    y:(r6+T_FRX),b0 ; ... . fraction
+        move    y:(r6+T_R32),a
+        add     b,a
+        cmp     y1,a
+        bgt     HD_SLOW
+        or      y0,b            ; ring address . fraction
+        move    y:(r6+T_R2I),y1
+        move    y:(r6+T_R2F),y0
+        tfr     b,a
+        add     x,b
+        dor     #16,HD_FAST_END
+        add     y,a     a1,y:(r0)+
+        add     y,b     b1,y:(r0)+
+HD_FAST_END:
+        bra     HD_POS_END
+HD_SLOW:
+        ; across the ring's end: the same two at a time, each kept in the ring
+        ; (address & mask | base: the fraction and the steps are unchanged)
+        or      y0,b
+        tfr     b,a
+        add     x,b
         and     y1,b
         or      y0,b
-        add     x,a     b1,y:(r0)+
+        move    y1,x1           ; X1 mask, X0 base
+        move    y0,x0
+        move    y:(r6+T_R2I),y1
+        move    y:(r6+T_R2F),y0
+        dor     #16,HD_POS_END
+        add     y,a     a1,y:(r0)+
+        add     y,b     b1,y:(r0)+
+        and     x1,a
+        and     x1,b
+        or      x0,a
+        or      x0,b
 HD_POS_END:
         ; fades: tri(p) = 1 - |2p - 1|, the end one at least 0, times the voice's amplitude
         move    y:(r6+T_HP),a
@@ -369,16 +431,21 @@ HD_POS_END:
 POSITIONS3:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
 ACC_X:
-        move    #>$000000,r5    ; kind 3 / TEMP_X
-        dor     #32,HD_RD_END
-        move    y:(r0)+,r2
+        move    #>$000000,r1    ; kind 3 / TEMP_X
+        ; OPT: software-pipelined, the next address loaded a sample ahead, no
+        ; interlocks (B, the fade, stays within +-1: its move to Y1 is B1)
+        move    y:(r0)+,r5
         move    b1,y1
-        move    x:(r5),a
-        move    y:(r2),x0
-        mac     x0,y1,a
+        dor     #31,HD_RD_END
+        move    x:(r1),a        y:(r5),y0
+        move    y:(r0)+,r5
         add     x1,b
-        move    a,x:(r5)+
+        mac     y1,y0,a
+        move    a,x:(r1)+       b,y1
 HD_RD_END:
+        move    x:(r1),a        y:(r5),y0
+        mac     y1,y0,a
+        move    a,x:(r1)+
         rts
 
 ; A1 = max(0, 1 - |2 A - 1|) * amplitude (A: phase, Q23, possibly a step past 0..1).
@@ -475,6 +542,7 @@ INIT:
         move    r1,a            ; RAM slot: track number mod 4
         and     #>3,a
         move    a1,y:(r6+S_SLOT)
+        bsr     IN_INIT         ; OPT2
         rts
 
 TRIG:
@@ -497,5 +565,6 @@ RING_LOST:
         move    a,y:(r6+S_O2B)
         rts
 
+        include 'ram_input.inc' ; OPT2
         include 'tables.inc'
         endsec

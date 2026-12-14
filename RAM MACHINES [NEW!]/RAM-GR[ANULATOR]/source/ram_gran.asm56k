@@ -35,9 +35,13 @@
 ; 27..36 scratch. Grains at 37, 46, 55: 9 words each.
 
 P_PTCH  equ 1
-P_MODE  equ 2
-P_DEC   equ 3
+P_INPT  equ 2                   ; OPT2: the recorded source (ram_input.inc); DEC is gone
+P_MODE  equ 3                   ; boolean: 0 REC, 1 HOLD
 P_DENS  equ 4
+S_IP    equ 0                   ; OPT2: X+0, the input ring position (ram_input.inc)
+IP_IN_X equ 1
+S_LA    equ 1                   ; OPT3: X+1/2, the last lent memory (ram_ring.inc refit skip)
+S_LW    equ 2
 P_SEEK  equ 5
 P_SCAN  equ 6
 P_GRAN  equ 7
@@ -96,6 +100,7 @@ MARGIN  equ 2048                ; frames of a half kept clear of the recorder
         section RAM_GRAN
 RENDER:
         movec   #>$ffffff,m6
+        bsr     IN_TICK         ; OPT2: the input ring position moves on every block
         include 'ram_ring.inc'
 RING_READY:
         ; ---- the halves: mask, size - MARGIN, the writing half's base ----
@@ -116,25 +121,12 @@ R_HB:
         move    y:(r6+P_MODE),a ; HOLD: no recording, the buffer stays
         tst     a
         bne     R_HOLD
-        ; ---- capture the main output, mono, into the writing half ----
-MAIN_POS:
-        move    x:>$000000,a    ; kind 1 / main-output position: this block's 32 pairs
-MAIN_RING:
-        move    #>$000000,x0    ; kind 1 / the 256-word main-output ring
-        sub     x0,a            ; the block's offset in the ring (as MAIN REC)
-        and     #>$ff,a
-        add     x0,a
-        move    a1,r5
+        ; ---- capture the INPT source, mono, into the writing half (OPT2) ----
         move    y:(r6+T_HB),a ; the write offset steps by 32 in a half of 2^n >= 2^13:
         move    y:(r6+S_WH),x0  ; a block never wraps
         add     x0,a
         move    a1,r1
-        dor     #32,CAP_END
-        move    x:(r5)+,a       ; (left + right) / 2
-        move    x:(r5)+,x0
-        add     x0,a
-        asr     a
-        move    a,y:(r1)+
+        bsr     CAPTURE
 CAP_END:
         move    y:(r6+S_WH),a
         move    #>32,x0
@@ -391,28 +383,9 @@ R_UP_END:
         move    b1,y:(r6+S_HL)
 R_LEVEL:
 
-        ; ---- level: decay envelope, ramped over the block ----
-        move    y:(r6+P_DEC),a
-        asr     #7,a,a
-        move    #>127,x0
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        move    #>TB_DECAY,x0
-        add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        move    y:(r6+S_ENV),x0
-        mpy     x0,y0,a         ; envelope at the end of this block ...
-        move    #>$7fffff,x1
-        move    y0,b
-        cmp     x1,b
-        tfr     x0,a    ifeq    ; ... held exactly at DEC 127
-        move    #>ENV_OFF,x1
-        cmp     x1,a
-        bge     R_ENV_OK
-        clr     a               ; decayed away: this is the last block
-        move    a,y:(r6+S_ACT)
+        ; ---- level, ramped over the block: OPT2: no DEC, the envelope is held
+        ; where TRIG set it (as DEC 127 did); the track's envelope shapes the level ----
+        move    y:(r6+S_ENV),a
 R_ENV_OK:
         move    a1,y:(r6+S_ENV)
         move    y:(r6+S_GAIN),b
@@ -470,18 +443,65 @@ GR_RATE:
         move    a1,x1
         move    a0,x0
         move    b1,n1
+        asr     b
+        move    b1,n2           ; OPT: pairs of reads
         move    y:(r3+G_PI),a
         move    y:(r3+G_PF),a0
 POSITIONS:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
-        dor     n1,GP_END
+        ; OPT: the reads cross the end of the ring part only rarely; when they do
+        ; not, their positions are its address plus a 24.24 count, two at a time
+        move    y:(r3+G_RI),b
+        move    y:(r3+G_RF),b0
+        asl     #5,b,b          ; 32 r: the block's span at either rate
+        add     a,b             ; the next position, as the loop would leave it
+        move    b1,y:(r3+G_PI)
+        move    b0,y:(r3+G_PF)
+        sub     a,b             ; 32 r
+        move    a0,y:(r6+T_NB)  ; (scratch: the fraction)
+        and     y1,a
+        move    a1,a            ; the offset in the part
+        add     a,b             ; offset + 32 r inside 0 .. mask: no crossing
+        tst     b
+        blt     GP_SLOW
+        cmp     y1,b
+        bge     GP_SLOW
+        or      y0,a
+        move    y:(r6+T_NB),a0  ; the first position's address . fraction
+        move    x1,b
+        move    x0,b0
+        asl     b
+        move    b1,y1
+        move    b0,y0           ; Y = twice the step
         tfr     a,b
+        add     x,b
+        dor     n2,GP_FAST_END
+        add     y,a     a1,y:(r0)+
+        add     y,b     b1,y:(r0)+
+GP_FAST_END:
+        bra     GP_END
+GP_SLOW:
+        move    x1,b            ; across the end: the same two at a time, each
+        move    x0,b0           ; kept in the ring part (address & mask | base:
+        asl     b               ; the fraction and the steps are unchanged)
+        move    b1,y:(r6+T_J)
+        move    b0,y:(r6+T_FS)  ; two steps
+        move    y:(r6+T_NB),a0 ; offset . fraction
+        or      y0,a
+        tfr     a,b
+        add     x,b
         and     y1,b
         or      y0,b
-        add     x,a     b1,y:(r0)+
+        move    y:(r6+T_J),x1
+        move    y:(r6+T_FS),x0
+        dor     n2,GP_END
+        add     x,a     a1,y:(r0)+
+        add     x,b     b1,y:(r0)+
+        and     y1,a
+        and     y1,b
+        or      y0,a
+        or      y0,b
 GP_END:                         ; (16 steps of twice the rate: 32 samples on as well)
-        move    a1,y:(r3+G_PI)
-        move    a0,y:(r3+G_PF)
 READS:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
         move    y:(r3+G_ENV),b
@@ -489,16 +509,22 @@ READS:
         move    y:(r3+G_RB),a
         brset   #1,a1,GR_HALF
 ACC_X2:
-        move    #>$000000,r5    ; kind 3 / TEMP_X
-        dor     #32,GR_END
-        move    y:(r0)+,r2
+        move    #>$000000,r1    ; kind 3 / TEMP_X
+        ; OPT: software-pipelined, the next address loaded a sample ahead, no
+        ; interlocks (B, the window level, stays within +-1: its move to Y1 is B1)
+        move    y:(r0)+,r5
         move    b1,y1
-        move    x:(r5),a
-        move    y:(r2),x0
-        mac     x0,y1,a
+        dor     #31,GR_END
+        move    x:(r1),a        y:(r5),y0
+        move    y:(r0)+,r5
         add     x1,b
-        move    a,x:(r5)+
+        mac     y1,y0,a
+        move    a,x:(r1)+       b,y1
 GR_END:
+        move    x:(r1),a        y:(r5),y0
+        add     x1,b
+        mac     y1,y0,a
+        move    a,x:(r1)+
         bra     GR_ENV
 GR_HALF:
 HALF_Y3:
@@ -723,6 +749,7 @@ INIT:
         move    r1,a            ; RAM slot: track number mod 4
         and     #>3,a
         move    a1,y:(r6+S_SLOT)
+        bsr     IN_INIT         ; OPT2
         rts
 
 TRIG:
@@ -829,5 +856,6 @@ RING_LOST:
         move    a,y:(r6+G_BASE+2*G_SIZE+G_BL)
         rts
 
+        include 'ram_input.inc' ; OPT2
         include 'tables.inc'
         endsec

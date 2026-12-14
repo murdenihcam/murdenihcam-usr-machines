@@ -16,7 +16,7 @@ import wave
 from gen_tables import DECAY, PITCH, QTR, SPEED
 
 M24 = 0xFFFFFF
-(P_PTCH, P_MODE, P_DEC, P_TIME, P_STRT, P_END, P_GRAN, P_FLUX, T_SCR, S_ACT, S_GI, S_GF, S_PI, S_PF,
+(P_PTCH, P_INPT, P_MODE, P_TIME, P_STRT, P_END, P_GRAN, P_FLUX, T_SCR, S_ACT, S_GI, S_GF, S_PI, S_PF,
  S_LO, S_HI, S_WIN, S_STEP, S_CNT, S_GAIN, S_SEED, S_SLOT, S_REV, S_MIR, S_ENV, S_REL, S_FADE, S_OGI,
  S_OGF, T_RGI, T_RGF, T_RQ, T_F, T_OCT, T_VBI, T_VBF, T_RPQ, T_G0, T_G1, T_CO0, T_COS, T_CN0, T_CNS,
  T_K, T_GRAN, T_L64, T_J, T_CTR, T_R2I, T_R2F, S_RB, S_RM, S_CLR, S_W, S_FILL, S_SINCE, S_D, S_PH,
@@ -61,11 +61,14 @@ class Track:
         self.mem = {} if mem is None else mem
         self.init(track)
 
-    def set_params(self, ptch=64, mode=0, dec=127, time=0, strt=0, end=127, gran=64, flux=0):
+    def set_params(self, ptch=64, mode=0, dec=127, time=0, strt=0, end=127, gran=64, flux=0, inpt=18):
+        # OPT2: DEC is gone (dec is accepted and ignored: the level holds as at DEC 127);
+        # INPT (index; the model records the main output: MAIN, 15..28); MODE raw14
+        # as before: 63 REC, 64 HOLD, 65 MREC
         y = self.y
         y[P_PTCH] = ptch * 128                       # raw14
+        y[P_INPT] = inpt
         y[P_MODE] = (63 + mode) * 128                # raw14: 63 REC, 64 HOLD, 65 MREC (mode 0/1/2)
-        y[P_DEC] = dec * 128
         y[P_TIME] = time * 128
         y[P_STRT] = strt << 16                       # unipolar Q23
         y[P_END] = end << 16
@@ -255,12 +258,7 @@ class Track:
             y[S_REL] += 1
         elif acc(y[S_PI]) >= acc(y[S_HI]):
             y[S_REL] = 1
-        d = max(0, min(127, s24(hi(acc(y[P_DEC]) >> 7))))
-        mul = DECAY[d]
-        env = y[S_ENV] if mul == ONE else hi(mpy(y[S_ENV], mul))
-        y[S_ENV] = env
-        if acc(env) < acc(0x40):
-            y[S_ACT] = 0
+        env = y[S_ENV]                               # OPT2: no DEC, held
         y[T_G1] = hi(mpy(env, QTR[y[S_REL]]))
         y[T_G0] = y[S_GAIN]
         y[S_GAIN] = y[T_G1]

@@ -308,6 +308,10 @@ RUNS = [
     ("half_busy", 0x010000, dict(dens=106, gran=0, spry=127, ptch=90), ()),
     ("mixed_tiers", 0x010000, dict(dens=84, gran=30, spry=100),
      ((12, dict(dens=106)), (30, dict(dens=127)), (55, dict(dens=84)), (90, dict(dens=127, gran=5)))),
+    # OPT3: SHPE
+    ("shpe_smooth", 0x010000, dict(dens=84, gran=50, spry=60, shpe=40), ()),
+    ("shpe_short", 0x010000, dict(dens=106, gran=70, spry=100, shpe=127),
+     ((30, dict(shpe=64)), (60, dict(shpe=90)), (90, dict(shpe=0)))),
 ]
 
 

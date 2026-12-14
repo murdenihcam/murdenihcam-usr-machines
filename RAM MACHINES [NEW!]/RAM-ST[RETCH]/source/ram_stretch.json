@@ -3,7 +3,7 @@
   "abi_version": 1,
   "id": "org.murdenihcam.ram-stretch",
   "display_name": "RAM STRETCH",
-  "machine_version": "0.4",
+  "machine_version": "0.5",
   "category": "RAM",
   "short_label": "ST",
   "params": [
@@ -14,6 +14,60 @@
       "control": "bipolar"
     },
     {
+      "name": "INPT",
+      "default": 0,
+      "min": 0,
+      "max": 127,
+      "transform": "index",
+      "value_text": [
+        {
+          "min": 0,
+          "max": 14,
+          "text": "ALL"
+        },
+        {
+          "min": 15,
+          "max": 28,
+          "text": "MAIN"
+        },
+        {
+          "min": 29,
+          "max": 42,
+          "text": "INAB"
+        },
+        {
+          "min": 43,
+          "max": 56,
+          "text": "IN-A"
+        },
+        {
+          "min": 57,
+          "max": 71,
+          "text": "IN-B"
+        },
+        {
+          "min": 72,
+          "max": 85,
+          "text": "NFX1"
+        },
+        {
+          "min": 86,
+          "max": 99,
+          "text": "NFX2"
+        },
+        {
+          "min": 100,
+          "max": 113,
+          "text": "NFX3"
+        },
+        {
+          "min": 114,
+          "max": 127,
+          "text": "NFX4"
+        }
+      ]
+    },
+    {
       "name": "MODE",
       "default": 63,
       "min": 63,
@@ -21,16 +75,19 @@
       "transform": "raw14",
       "control": "bipolar",
       "value_text": [
-        {"value": 63, "text": "REC"},
-        {"value": 64, "text": "HOLD"},
-        {"value": 65, "text": "MREC"}
+        {
+          "value": 63,
+          "text": "REC"
+        },
+        {
+          "value": 64,
+          "text": "HOLD"
+        },
+        {
+          "value": 65,
+          "text": "MREC"
+        }
       ]
-    },
-    {
-      "name": "DEC",
-      "default": 127,
-      "transform": "raw14",
-      "control": "continuous"
     },
     {
       "name": "TIME",
@@ -67,19 +124,58 @@
       "TABLE_BASE"
     ],
     "imports": [
-      {"symbol": "TRIG_INFO", "abi_symbol": 13},
-      {"symbol": "WORKSPACE", "abi_symbol": 11},
-      {"symbol": "MAIN_POS", "abi_symbol": 5},
-      {"symbol": "MAIN_RING", "abi_symbol": 4},
-      {"symbol": "INPUT_X", "abi_symbol": 7},
-      {"symbol": "RW_X", "abi_symbol": 7},
-      {"symbol": "PCM_A", "abi_symbol": 7},
-      {"symbol": "PCM_B", "abi_symbol": 7},
-      {"symbol": "POSITIONS", "abi_symbol": 8},
-      {"symbol": "RREAD_Y", "abi_symbol": 8},
-      {"symbol": "RREAD_X", "abi_symbol": 7}
-    ]
+      {
+        "symbol": "TRIG_INFO",
+        "abi_symbol": 13
+      },
+      {
+        "symbol": "WORKSPACE",
+        "abi_symbol": 11
+      },
+      {
+        "symbol": "PCM_A",
+        "abi_symbol": 7
+      },
+      {
+        "symbol": "PCM_B",
+        "abi_symbol": 7
+      },
+      {
+        "symbol": "POSITIONS",
+        "abi_symbol": 8
+      },
+      {
+        "symbol": "RREAD_Y",
+        "abi_symbol": 8
+      },
+      {
+        "symbol": "RREAD_X",
+        "abi_symbol": 7
+      },
+      {
+        "symbol": "IN_POS",
+        "abi_symbol": 3
+      },
+      {
+        "symbol": "IN_RING0",
+        "abi_symbol": 2
+      },
+      {
+        "symbol": "MAIN_POS",
+        "abi_symbol": 5
+      },
+      {
+        "symbol": "MAIN_RING",
+        "abi_symbol": 4
+      },
+      {
+        "symbol": "IN_RING",
+        "abi_symbol": 2
+      }
+    ],
+    "x_workset_words": 3
   },
   "max_track_cycles": 3000,
-  "description": "continuous RAM recorder with the SMP-ST splice time-stretch: records the main output into the first free RAM slot it finds (R1-R4) all the time; MODE REC / HOLD (stops recording, keeps the buffer) / MREC (records with its own output muted); a trig plays the whole buffer (44.1 kHz) through PTCH/DEC/TIME/STRT/END/GRAN/FLUX as on SMP-ST"
+  "description": "RAM recorder with the SMP-ST splice time-stretch, recording into the first free RAM slot (R1-R4). INPT picks what it records: ALL (main output + inputs A and B), MAIN, INAB, IN-A, IN-B, NFX1..NFX4 (the 1..4 tracks to the left). MODE REC / HOLD (stops recording, keeps the buffer) / MREC (records with its own output muted); a trig plays the buffer through PTCH/TIME/STRT/END/GRAN/FLUX as on SMP-ST. No decay: shape the level with the track envelope.",
+  "neighbour": true
 }

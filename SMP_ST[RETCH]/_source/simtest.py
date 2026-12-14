@@ -42,7 +42,7 @@ INFO_AT, SAMPLE_AT, INTERNAL_AT = 0x7F0, 0x4000, 0xC000
 SERVICE_MAX = {9: lambda n: 149, 10: lambda n: 202 + 33 * n}
 MACHINES = {"rom_stretch": 1, "e12_stretch": 0, "rom_e12_stretch": -1}   # BANK_ID of each
 MACHINE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in MACHINES else "rom_stretch"
-STATE = range(9, 51)             # Y words compared after the last block
+STATE = range(9, 53)             # Y words compared after the last block
 
 
 def assemble_stubs():
@@ -241,6 +241,11 @@ if __name__ == "__main__":
         ("start_eq_end", full, {**base, "strt": 64, "end": 64}, ()),
         ("high_pitch_slow", full, {**base, "ptch": 112, "time": 96, "gran": 127, "dec": 110}, ()),
         ("pitch_top", uw, {**base, "ptch": 127, "time": 64, "gran": 90, "flux": 60}, ()),
+        # OPT3: LOOP FWD / BI on a short window, so the playhead loops many times
+        ("loop_fwd", full, {**base, "loop": 1, "strt": 60, "end": 66, "time": 20, "gran": 30, "flux": 60}, ()),
+        ("loop_bi", full, {**base, "loop": 2, "strt": 60, "end": 66, "time": 10, "gran": 20, "ptch": 80}, ()),
+        ("loop_bi_rev", uw, {**base, "loop": 2, "strt": 70, "end": 64, "time": 0, "gran": 50, "flux": 127},
+         ((40, {"loop": 1}), (80, {"loop": 0}))),
     ]
     if MACHINES[MACHINE] < 0:              # the combined list: last UW slot, first and last internal
         runs += [

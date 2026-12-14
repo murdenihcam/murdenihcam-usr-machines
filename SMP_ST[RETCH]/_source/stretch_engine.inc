@@ -44,14 +44,19 @@
 ;  40/41 old grain gain start/step  42/43 new grain gain start/step
 ;  44 K  45 GRAN  46 64 * GRAN  47 J  48 centring
 
+; OPT2: DEC is gone (the track's envelope shapes the level, as DEC 127 did).
+; OPT3: LOOP in its place, index 0..127 in thirds: OFF (fade out at the end, as
+; before), FWD (the playhead jumps back to the start), BI (and turns round).
+; Each grain keeps the direction it started with (S_GREV, S_OREV).
 P_PTCH  equ 1
 P_SMPL  equ 2
-P_DEC   equ 3
+P_LOOP  equ 3
 P_TIME  equ 4
 P_STRT  equ 5
 P_END   equ 6
 P_GRAN  equ 7
 P_FLUX  equ 8
+
 S_BANK  equ 9
 S_ACT   equ 10
 S_GI    equ 11
@@ -94,6 +99,8 @@ T_J     equ 47
 T_CTR   equ 48
 T_R2I   equ 49
 T_R2F   equ 50
+S_GREV  equ 51                  ; OPT3: the current grain's direction (1 = reverse)
+S_OREV  equ 52                  ; OPT3: the old grain's, through a crossfade
 
 MIN_WIN equ 64                  ; shortest STRT..END window in frames
 ENV_OFF equ $000040             ; envelope level treated as silent (about -100 dB)
@@ -158,6 +165,8 @@ TRIG_INFO:
         move    #>1,a
 TRIG_DIR:
         move    a1,y:(r6+S_REV)
+        move    a1,y:(r6+S_GREV) ; OPT3
+        move    a1,y:(r6+S_OREV)
         move    y:(r6+S_LO),y1
         move    y1,y:(r6+S_GI)
         move    y1,y:(r6+S_PI)
@@ -299,6 +308,24 @@ R_RATES_DONE:
         move    y:(r6+S_PI),a
         cmp     y1,a
         blt     R_REL_DONE
+        ; OPT3: LOOP OFF fades out; FWD moves the playhead back a window and
+        ; starts a new grain there; BI also turns the playhead round
+        move    y:(r6+P_LOOP),b
+        cmp     #>43,b
+        blt     R_REL_START
+        move    y:(r6+S_WIN),x0
+        sub     x0,a
+        move    a1,y:(r6+S_PI)
+        clr     a
+        move    a,y:(r6+S_CNT)
+        cmp     #>86,b
+        blt     R_REL_DONE
+        move    y:(r6+S_REV),a
+        move    #>1,x0
+        eor     x0,a
+        move    a1,y:(r6+S_REV)
+        bra     R_REL_DONE
+R_REL_START:
         clr     a
 R_REL_STEP:
         move    #>1,x0
@@ -306,32 +333,9 @@ R_REL_STEP:
         move    a1,y:(r6+S_REL)
 R_REL_DONE:
 
-        ; ---- level: decay envelope times the end fade ----
-        move    y:(r6+P_DEC),a
-        asr     #7,a,a
-        move    #>127,x0
-        cmp     x0,a
-        tfr     x0,a    ifgt
-        move    #0,x0
-        cmp     x0,a
-        tfr     x0,a    iflt
-        move    #>TB_DECAY,x0
-        add     x0,a
-        move    a1,n4
-        lua     (r4)+n4,r0
-        movem   p:(r0),y0
-        move    y:(r6+S_ENV),x0
-        mpy     x0,y0,a         ; envelope at the end of this block ...
-        move    #>$7fffff,x1
-        move    y0,b
-        cmp     x1,b
-        tfr     x0,a    ifeq    ; ... held exactly at DEC 127
-        move    a1,y:(r6+S_ENV)
-        move    #>ENV_OFF,x1
-        cmp     x1,a
-        bge     R_ENV_OK
-        clr     b               ; decayed away: this is the last block
-        move    b,y:(r6+S_ACT)
+        ; ---- level: the envelope (OPT2: no DEC, held where TRIG set it) times
+        ; the end fade ----
+        move    y:(r6+S_ENV),a
 R_ENV_OK:
         move    a1,x0
         move    y:(r6+S_REL),a
@@ -397,6 +401,7 @@ R_COEF_STORE:
         beq     R_NEW
         move    y:(r6+S_OGI),a
         move    y:(r6+S_OGF),a0
+        move    y:(r6+S_OREV),n1 ; OPT3: the old grain's own direction
         bsr     POSGEN
         move    a1,y:(r6+S_OGI)
         move    a0,y:(r6+S_OGF)
@@ -415,6 +420,7 @@ R_NEW:
         ; ---- the current grain, 32 frames ----
         move    y:(r6+S_GI),a
         move    y:(r6+S_GF),a0
+        move    y:(r6+S_GREV),n1 ; OPT3
         bsr     POSGEN
         move    a1,y:(r6+S_GI)
         move    a0,y:(r6+S_GF)
@@ -464,11 +470,12 @@ R_DONE:
         rts
 PCM_ADD:
         move    b1,y1
-        dor     #32,PCM_ADD_END
+        dor     #32,PCM_ADD_END ; OPT: reordered, no interlocks
         move    x:(r0)+,x0      y:(r7),a
+        add     x1,b
         mac     x0,y1,a
-        add     x1,b    a,y:(r7)+
         move    b1,y1
+        move    a,y:(r7)+
 PCM_ADD_END:
         move    y:(r6+S_FADE),a
         move    #>1,x0
@@ -544,6 +551,10 @@ COEF:
 ; on the playhead; then kept inside lo..hi-1. The grain after it lasts
 ; GRAN * (1 + 0.375 * FLUX * U').
 SPLICE:
+        move    y:(r6+S_GREV),a ; OPT3: the old grain keeps its direction, the new
+        move    a,y:(r6+S_OREV) ; one takes the playhead's
+        move    y:(r6+S_REV),a
+        move    a,y:(r6+S_GREV)
         move    #>1,a
         move    a,y:(r6+S_FADE)
         move    y:(r6+S_GI),a
@@ -642,7 +653,7 @@ POSGEN:
 POSITIONS:
         move    #>$000000,r0    ; kind 4 / TEMP_Y
         movec   #>$ffffff,m0
-        move    y:(r6+S_REV),b
+        move    n1,b            ; OPT3: the grain's direction (N1)
         tst     b
         bne     POSGEN_REV
         tfr     a,b

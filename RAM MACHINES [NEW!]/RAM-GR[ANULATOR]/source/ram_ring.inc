@@ -39,6 +39,35 @@ WORKSPACE:
         move    a1,a
         tst     a
         beq     R_NOMEM
+        ; OPT3 (approved 2026-12-12): the same lent memory as in the last block
+        ; leaves the ring as it was: skip the fit. The machine defines S_LA and
+        ; S_LW (in X when it defines IP_IN_X, else in Y).
+        move    b1,b
+        if      @DEF(IP_IN_X)
+        move    x:(r6+S_LA),x0
+        else
+        move    y:(r6+S_LA),x0
+        endif
+        cmp     x0,a
+        bne     R_FIT_NEW
+        if      @DEF(IP_IN_X)
+        move    x:(r6+S_LW),x0
+        else
+        move    y:(r6+S_LW),x0
+        endif
+        cmp     x0,b
+        bne     R_FIT_NEW
+        move    y:(r6+S_RB),a   ; (and there is a ring)
+        tst     a
+        bne     R_RING_OK
+R_FIT_NEW:
+        if      @DEF(IP_IN_X)
+        move    x1,x:(r6+S_LA)
+        move    b1,x:(r6+S_LW)
+        else
+        move    x1,y:(r6+S_LA)
+        move    b1,y:(r6+S_LW)
+        endif
         ; ---- the ring: the largest aligned power of two in the lent words ----
         move    b1,b
         add     x1,b
