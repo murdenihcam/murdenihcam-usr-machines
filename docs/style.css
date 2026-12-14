@@ -206,9 +206,11 @@ code { font-family: var(--mono); font-size: 1.15em; }
   .install ol li { white-space: nowrap; }
 }
 
-/* How to use RAM machines (under How to install, with its own divider line) */
-.ramhow { margin-top: 18px; }
-.install.ramhow ol li { white-space: normal; }
+/* How to use RAM machines: box under the RAM machines section title */
+.ramhow { border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 14px 0; margin: 0 0 20px; }
+.ramhow h3 { font: 400 20px/1 var(--pixel); margin: 0 0 10px; }
+.ramhow ol { margin: 0; padding-left: 22px; }
+.ramhow li { margin: 4px 0; }
 
 /* Parameters & details toggle on each card */
 details.more { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 10px; }

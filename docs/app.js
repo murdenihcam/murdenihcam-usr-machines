@@ -328,6 +328,16 @@
       h.id = s.id + "-h";
       sec.appendChild(h);
       sec.appendChild(el("p", "section-sub", txt(s.sub)));
+      // How to use RAM machines: its own box, under the RAM machines title, before the cards
+      var steps = (window.SITE_TEXT || {}).ramHowSteps || [];
+      if (s.id === "ram" && txt("ramHowTitle") && steps.length) {
+        var how = el("div", "ramhow");
+        how.appendChild(el("h3", null, txt("ramHowTitle")));
+        var ol = el("ol");
+        ol.innerHTML = steps.map(function (x) { return "<li>" + x + "</li>"; }).join("");
+        how.appendChild(ol);
+        sec.appendChild(how);
+      }
       var grid = el("div", "grid");
       list.forEach(function (m) { grid.appendChild(card(m)); });
       sec.appendChild(grid);
