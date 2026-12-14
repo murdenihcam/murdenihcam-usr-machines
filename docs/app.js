@@ -190,6 +190,10 @@
 
     c.appendChild(el("p", "card-desc", m.desc));
 
+    // Parameters, notes and DSP fold away under one toggle, below the downloads
+    var more = el("details", "more");
+    more.appendChild(el("summary", null, txt("moreLabel") || "Parameters & details"));
+
     if (m.demo) {
       var fig = el("figure", "demo");
       fig.appendChild(el("figcaption", null, m.demo.label));
@@ -207,7 +211,7 @@
       row.appendChild(el("dd", null, p[5]));
       pl.appendChild(row);
     });
-    c.appendChild(pl);
+    more.appendChild(pl);
 
     if (m.aware && m.aware.length) {
       var box = el("div", "aware");
@@ -215,7 +219,7 @@
       var ul = el("ul");
       m.aware.forEach(function (t) { ul.appendChild(el("li", null, t)); });
       box.appendChild(ul);
-      c.appendChild(box);
+      more.appendChild(box);
     }
 
     var tw = el("div", "tracks-wrap");
@@ -231,7 +235,7 @@
     });
     tw.appendChild(tr);
     if (ram) tw.appendChild(el("p", "tracks-cap", txt("ramTracksCaption")));
-    c.appendChild(tw);
+    more.appendChild(tw);
 
     c.appendChild(el("h4", "sub", m.variants.length > 1 ? "Versions by sample bank" : "Download"));
     var dl = el("ul", "downloads");
@@ -257,6 +261,7 @@
       dl.appendChild(li);
     });
     c.appendChild(dl);
+    c.appendChild(more);
     return c;
   }
 
@@ -323,15 +328,6 @@
       h.id = s.id + "-h";
       sec.appendChild(h);
       sec.appendChild(el("p", "section-sub", txt(s.sub)));
-      var how = s.id === "ram" ? (window.SITE_TEXT || {}).ramHowSteps : null;
-      if (how && how.length) {
-        var hb = el("div", "aware howto");
-        hb.appendChild(el("h4", null, txt("ramHowTitle")));
-        var ol = el("ol");
-        how.forEach(function (t) { var li = el("li"); li.innerHTML = t; ol.appendChild(li); });
-        hb.appendChild(ol);
-        sec.appendChild(hb);
-      }
       var grid = el("div", "grid");
       list.forEach(function (m) { grid.appendChild(card(m)); });
       sec.appendChild(grid);

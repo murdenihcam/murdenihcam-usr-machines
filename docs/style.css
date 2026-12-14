@@ -205,6 +205,15 @@ code { font-family: var(--mono); font-size: 1.15em; }
   .install ol li { white-space: nowrap; }
 }
 
-/* How to use the RAM machines */
-.howto { margin: 0 0 16px; }
-.howto ol { margin: 6px 0 0; padding-left: 20px; }
+/* How to use RAM machines (under How to install, with its own divider line) */
+.ramhow { margin-top: 18px; }
+.install.ramhow ol li { white-space: normal; }
+
+/* Parameters & details toggle on each card */
+details.more { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 10px; }
+details.more > summary { cursor: pointer; font: 400 12px/1.2 var(--pixel); list-style: none; user-select: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: "+ "; }
+details.more[open] > summary::before { content: "\2212 "; }
+details.more[open] > summary { margin-bottom: 8px; }
+details.more > * + * { margin-top: 10px; }

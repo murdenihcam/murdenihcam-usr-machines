@@ -175,7 +175,7 @@ window.MACHINES = [
     "version": "0.4",
     "category": "SMP",
     "lcdName": "ROM+E12 COPY MCH",
-    "desc": "Three copies of one sample window play at once, each at its own speed. Inspired by the Copy Machine Max for Live instrument (ricola.gumroad.com/l/oiAby). I would highly recommend picking up the .amxd if you do any percussion work in Ableton, it is a classic imo.",
+    "desc": "This creates multiple ‘copies’ of the ROM sample that you play, at different random pitches (which you can set the range of), allowing for some interesting variation across trigs. I love it on claps and hi hats. Inspired by the Copy Machine Max for Live instrument (ricola.gumroad.com/l/oiAby). I would highly recommend picking up the .amxd if you do any percussion work in Ableton, it is a classic imo.",
     "params": [
       ["PTCH", 64, null, 0, 127, "Pitch of the original, ±32 semitones."],
       ["SMPL", 1, null, 1, 69, "Which sample: 1–48 are the UW ROM slots, E1–E21 the internal samples. Read at the trig."],

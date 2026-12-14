@@ -1,7 +1,7 @@
 # SMP-CO[py]
 
 **what it is**
-A sampler that plays three copies of one window of a sample at once, each at its own speed, for UW ROM samples 1–48 and the internal E1–E21 (UW only). Inspired by the [Copy Machine](https://ricola.gumroad.com/l/oiAby) Max for Live instrument. I would highly recommend picking up the .amxd if you do any percussion work in Ableton, it is a classic imo.
+This creates multiple ‘copies’ of the ROM sample that you play, at different random pitches (which you can set the range of), allowing for some interesting variation across trigs. I love it on claps and hi hats. Works on UW ROM samples 1–48 and the internal E1–E21 (UW only). Inspired by the [Copy Machine](https://ricola.gumroad.com/l/oiAby) Max for Live instrument. I would highly recommend picking up the .amxd if you do any percussion work in Ableton, it is a classic imo.
 
 **parameters**\
 **PTCH** - pitch of the original, ±32 semitones.
