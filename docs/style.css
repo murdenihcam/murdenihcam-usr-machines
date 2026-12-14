@@ -83,6 +83,7 @@ code { font-family: var(--mono); font-size: 1.15em; }
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
   gap: 20px;
+  align-items: start; /* a card grows only when its own details open */
 }
 .card {
   background: var(--plate);
